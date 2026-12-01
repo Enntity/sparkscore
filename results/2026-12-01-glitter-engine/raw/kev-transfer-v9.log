@@ -1,0 +1,83 @@
+evaluated 50/1264
+evaluated 100/1264
+evaluated 150/1264
+evaluated 200/1264
+evaluated 250/1264
+evaluated 300/1264
+evaluated 350/1264
+evaluated 400/1264
+evaluated 450/1264
+evaluated 500/1264
+evaluated 550/1264
+evaluated 600/1264
+evaluated 650/1264
+evaluated 700/1264
+evaluated 750/1264
+evaluated 800/1264
+evaluated 850/1264
+evaluated 900/1264
+evaluated 950/1264
+evaluated 1000/1264
+evaluated 1050/1264
+evaluated 1100/1264
+evaluated 1150/1264
+evaluated 1200/1264
+evaluated 1250/1264
+{
+  "objective": -0.31916944315133705,
+  "clean": {
+    "n": 1046,
+    "nll": 0.4445503814347812,
+    "acc": 0.844168260038241,
+    "ece": 0.025748865969834955,
+    "brier": 0.22823144098459408,
+    "mean_conf": 0.8548170127832613,
+    "confident_error_rate": 0.017208413001912046,
+    "coverage_at_0_9": 0.5946462715105163,
+    "accuracy_at_0_9": 0.9710610932475884,
+    "coverage_at_5pct_error": 0.6644359464627151,
+    "coverage_at_1pct_error": 0.3011472275334608,
+    "aurc": 0.040573292946794244,
+    "error_rate_at_0_9": 0.028938906752411574,
+    "confidence_bias": 0.010648752745020307,
+    "top_bins": {
+      "0.9": {
+        "n": 622,
+        "errors": 18,
+        "error_rate": 0.028938906752411574
+      },
+      "0.95": {
+        "n": 489,
+        "errors": 6,
+        "error_rate": 0.012269938650306749
+      },
+      "0.99": {
+        "n": 278,
+        "errors": 1,
+        "error_rate": 0.0035971223021582736
+      }
+    },
+    "selective": {
+      "0.5": {
+        "coverage": 0.5,
+        "accuracy": 0.9789674952198852,
+        "confidence_cutoff": 0.939599436804
+      },
+      "0.8": {
+        "coverage": 0.8001912045889101,
+        "accuracy": 0.918757467144564,
+        "confidence_cutoff": 0.7179352060090718
+      }
+    },
+    "score_mae": 0.049680987501425904,
+    "ranked_probability_score": 0.013165365517109702
+  },
+  "coverage": {
+    "requested_records": 1264,
+    "requested_questions": 1264,
+    "evaluated_records": 1264,
+    "evaluated_questions": 1264,
+    "rejected_records": 0,
+    "truncated_records": 0
+  }
+}

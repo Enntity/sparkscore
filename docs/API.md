@@ -1,17 +1,16 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # API reference
 
-SparkScore's HTTP API is served by the harness, `tools/sparkscore/server.py`.
-The harness renders each request into token ids with the model's prompt
-template (`tools/sparkscore/templates/d3_ultra.py`), sends one `/v1/score`
-call to Atlas (`tools/sparkscore/backends.py`), and turns the option
-probabilities into answers (`tools/sparkscore/answers.py`). This page
-describes the setup that `./start.sh` serves:
+SparkScore's HTTP API is served natively by Glitter (`glitter serve-sparkscore`),
+with a reference Python implementation in `tools/sparkscore/server.py`. Each
+request is rendered with the model's `d3-ultra` prompt template, scored in one
+forward pass on SM121, and mapped to calibrated typed answers in-process with
+zero proxy hop. This page describes the setup that `./start.sh` serves:
 
 - **Address:** `http://127.0.0.1:8015` (`PORT`, `BIND`).
 - **Model names:** `sparkscore-d3`, with the aliases `sparkscore-latest` and
   `jev-latest`.
-- **Template:** `d3-ultra`, on the `score` backend.
+- **Engine:** Glitter (`glitter serve-sparkscore`), `d3-ultra` layout.
 - **Readout temperatures:** `choice=1.636,noul=2.366,score=1.588`.
 
 The serve block in `install/checkpoints.json` sets these.

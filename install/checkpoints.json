@@ -8,7 +8,7 @@
       "source_license": "Apache-2.0",
       "format_reference": "nvidia/Qwen3.6-35B-A3B-NVFP4",
       "built_with": "tools/nvfp4_convert.py convert --keep-bf16 lm_head",
-      "notes": "NVIDIA's MIXED_PRECISION recipe (experts and shared experts NVFP4 W4A16, attention and GDN projections FP8); lm_head kept BF16 for the score head's FP32 option logits; input_scale copied from the reference. Template: knowline-gen1.5. Serve with --lm-head-dtype bf16."
+      "notes": "Historical MoE baseline (superseded by d3-ultra-nvfp4). NVIDIA's MIXED_PRECISION recipe (experts and shared experts NVFP4 W4A16, attention and GDN projections FP8); lm_head kept BF16."
     },
     "qwen3.6-35b-a3b-nvfp4": {
       "source": "nvidia/Qwen3.6-35B-A3B-NVFP4",
@@ -27,24 +27,20 @@
         "revision": "90766bbda88697ac63106f06c38fe6f8f2c327b5",
         "note": "the output of install/convert.sh, byte-identical (install/d3-ultra-nvfp4.sha256); install/fetch.sh downloads it"
       },
-      "notes": "Qwen3.8-27B decision model. lm_head synthesized as BF16: d3's FP32 readout rows (cast to BF16) at the code token ids, zeros elsewhere; serve with --lm-head-dtype bf16. Needs Atlas prefix_bidir (/v1/score \"attention\": \"prefix_bidir\"); template d3-ultra. FP8 input_scale copied from the reference (calibrated on base Qwen3.8).",
+      "notes": "Qwen3.8-27B decision model with 27-layer ViT vision encoder and exact FP32 255-code readout. On first start, install/serve.py packs the HF safetensors checkpoint into a 256B-aligned Glitter .glit bundle (~16.0 GiB W4A4 All4, ~18.9 GiB W4A8) cached under /packs so subsequent starts boot in ~1.4 s.",
       "serve": {
-        "engine": "install/atlas-source.json",
-        "atlas_target": "gb10 / qwen3.8-27b / nvfp4",
-        "atlas_env": {
-          "ATLAS_SSM_DECODE_RING": "0",
-          "ATLAS_GDN_BATCHED_FLA": "1",
-          "ATLAS_DENSE_PREFILL_BF16MMA": "1",
-          "ATLAS_GDN_CHUNK_TC": "1",
-          "ATLAS_ATTN_ROWS128": "1",
-          "ATLAS_QWEN38_PDL": "1",
-          "ATLAS_DENSE_PREFILL_LOWP": "gu,dn,qkv,o,qkvz,gout"
+        "engine": "install/glitter-source.json",
+        "glitter_target": "gb10 / sm_121a / qwen3.8-27b / nvfp4",
+        "default_precision": "w4a4",
+        "pack_flags": {
+          "w4a4": "--all-fp4",
+          "w4a8": "--layout custom"
         },
-        "lowp_note": "W4A4 (NVFP4 weights x NVFP4 tokens) for the MLP and attention, W8A8 for the GDN projections. ./start.sh --precision w4a8 (LOWP=1) is the W4A8 alternative (results/2026-11-07-d3-ultra-w4a4)",
-        "atlas_flags": "--kv-cache-dtype bf16 --max-seq-len 49152 --max-prefill-tokens 49152 --max-num-seqs 32 --max-batch-size 32 --gpu-memory-utilization 0.80 --disable-thinking --lm-head-dtype bf16 --score-packs 8",
-        "packs_note": "--score-packs 8: up to 8 knowledge packs held (knowledge / knowledge_name in /v1/systemone); each holds one SSM slot while held. PACKS=0 ./start.sh turns them off (results/2026-11-08-knowledge-packs)",
-        "harness_args": "--template d3-ultra --temperature choice=1.636,noul=2.366,score=1.588 --model-id sparkscore-d3",
-        "temperature_fit": "tools.sparkscore.calibrate fitted on kev decision-v4 (clean rows) only, on the W4A8 build; the reported kev suites and JevBench are held out, and the W4A4 build keeps them (kev transfer-v4 NLL 0.334 on both)"
+        "glitter_flags": "--model-id sparkscore-d3 --temperature choice=1.636,noul=2.366,score=1.588 --packs 8 --max-tokens 16384 --max-branches 128 --max-concurrent 16",
+        "glitter_env": {},
+        "precision_note": "W4A4 (default) packs MLP, attention, and GDN projections as cuBLASLt NVFP4 (16.02 GiB, 104 ms at 288 rows, 49-q oracle mean KL 0.01170). ./start.sh --precision w4a8 packs the custom W4A8+FP8 layout (18.9 GiB, 49-q oracle 48/49, mean KL 0.00680, JevBench 91.34%, Brier 0.1135).",
+        "packs_note": "--packs 8: up to 8 knowledge packs held in UMA pinned memory (PACKS=0 ./start.sh disables them). STORE_GB / STORE_DIR / STORE_DISK_GB switch the pack store into byte-budgeted UMA+NVMe photo library mode.",
+        "temperature_fit": "tools.sparkscore.calibrate fitted on kev decision-v4 (clean rows) only; kev transfer-v4/transfer-v9/decision-v7 and JevBench are held out."
       }
     }
   }

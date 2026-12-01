@@ -1,148 +1,160 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The SparkScore container entry point: Atlas on 127.0.0.1:8081, the harness
-on 0.0.0.0:8015, both from the serve block in checkpoints.json.
+"""The SparkScore container entry point: one native Glitter SM121 server on
+0.0.0.0:8015 (zero Python proxy hop), configured from install/checkpoints.json.
 
-    serve.py [--checkpoint d3-ultra-nvfp4] [--model /model] [--precision w4a4|w4a8] [--packs N]
-             [--knowledge-dir /knowledge] [--store-gb G [--store-disk-gb D]]
-    serve.py --print       show the two command lines and the engine environment, then exit
+    serve.py [--checkpoint d3-ultra-nvfp4] [--model /model] [--pack-dir /packs]
+             [--precision w4a4|w4a8] [--packs N] [--knowledge-dir /knowledge]
+             [--store-gb G [--store-disk-gb D [--store-dir /store]]]
+    serve.py --print       show the pack and server command lines, then exit
 
-Atlas stays on the container's loopback; only the harness port is published.
-If either process exits, the other is stopped and the container exits with
-its status. SPARKSCORE_API_KEY, if set, is passed to the harness (bearer key).
---packs N (SPARKSCORE_PACKS) replaces the serve block's --score-packs (0: knowledge
-packs off). Documents in --knowledge-dir (default /knowledge, mounted by
-./start.sh from KNOWLEDGE_DIR) are loaded by name and their packs built at startup.
+When --model points to a Hugging Face NVFP4 checkpoint directory (containing
+config.json), serve.py packs it once into a 256B-aligned Glitter `.glit` bundle
+under --pack-dir/<checkpoint>-<precision>/ (persisted across container restarts
+by ./start.sh) and execs `glitter serve-sparkscore` directly. Subsequent starts
+skip packing and come up in ~1.4 seconds. When --model already contains
+sparkle.json, it is served directly without packing.
 
-The photo library: --store-gb G (SPARKSCORE_STORE_GB) keeps every image pack
-Atlas builds, FP8, in G GiB of device memory (a 640x480 photo takes about
-50 MB), so a photo asked a new question skips its encoding. The store is held
-outside Atlas's memory budget, so the budget drops to STORE_UTIL. With
---store-disk-gb D (SPARKSCORE_STORE_DISK_GB) and a directory mounted at
---store-dir (/store, ./start.sh mounts STORE_DIR there), packs evicted from
-device memory go to D GiB of NVMe and are read back ahead of their passes.
+Environment variables (forwarded by ./start.sh):
+  SPARKSCORE_API_KEY       Bearer token required on all routes except /health
+  SPARKSCORE_PRECISION     w4a4 (default) or w4a8
+  SPARKSCORE_PACKS         knowledge packs held in UMA RAM (0 turns packs off)
+  SPARKSCORE_KNOWLEDGE_DIR directory of *.md / *.txt knowledge documents
+  SPARKSCORE_STORE_GB      UMA RAM budget (GiB) for the knowledge/image pack store
+  SPARKSCORE_STORE_DISK_GB NVMe spillover budget (GiB) in --store-dir (needs --store-gb)
 """
 import argparse
 import json
 import os
 import shlex
-import signal
 import subprocess
 import sys
-import time
-import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ATLAS_PORT = 8081
-# The one setting --precision changes: W4A8 keeps E4M3 tokens for the MLP and
-# attention (LOWP=1); W4A4 (the default) uses NVFP4 tokens there.
-PRECISION = {"w4a4": "gu,dn,qkv,o,qkvz,gout", "w4a8": "1"}
-# Atlas's memory budget beside a pack store: 0.70 of a DGX Spark's 128 GB leaves
-# room for a 20 GiB store and the rest of the machine.
-STORE_UTIL = 0.70
+PRECISIONS = ("w4a4", "w4a8")
+
+
+def resolve_pack_dir(args, precision):
+    if os.path.isfile(os.path.join(args.model, "sparkle.json")):
+        return args.model
+    return os.path.join(args.pack_dir, f"{args.checkpoint}-{precision}")
 
 
 def commands(args):
     with open(os.path.join(HERE, "checkpoints.json")) as f:
         ck = json.load(f)["checkpoints"][args.checkpoint]
     serve = ck["serve"]
-    env = dict(serve["atlas_env"])
-    if args.precision:
-        env["ATLAS_DENSE_PREFILL_LOWP"] = PRECISION[args.precision]
-    flags = shlex.split(serve["atlas_flags"])
+    precision = args.precision or serve.get("default_precision", "w4a4")
+    if precision not in PRECISIONS:
+        raise ValueError(f"unsupported precision {precision!r}")
+
+    env = dict(serve.get("glitter_env", {}))
+    pack_dir = resolve_pack_dir(args, precision)
+    pack_cmd = None
+    if pack_dir != args.model:
+        packer = os.path.join(HERE, "pack_sparkscore.py")
+        pack_flags = shlex.split(serve["pack_flags"][precision])
+        pack_cmd = [sys.executable, packer, "--model-dir", args.model, "--out-dir", pack_dir, *pack_flags]
+
+    flags = shlex.split(serve["glitter_flags"])
     if args.packs is not None:
-        if "--score-packs" in flags:
-            i = flags.index("--score-packs")
-            del flags[i:i + 2]
-        flags += ["--score-packs", str(args.packs)]
+        if "--packs" in flags:
+            i = flags.index("--packs")
+            del flags[i : i + 2]
+        flags += ["--packs", str(args.packs)]
+
     if args.store_gb > 0:
-        env["ATLAS_SCORE_STORE_GB"] = f"{args.store_gb:g}"
-        i = flags.index("--gpu-memory-utilization")
-        flags[i + 1] = f"{min(float(flags[i + 1]), STORE_UTIL):.2f}"
+        flags += ["--store-gb", f"{args.store_gb:g}"]
         if args.store_disk_gb > 0:
-            env["ATLAS_SCORE_STORE_DIR"] = args.store_dir
-            env["ATLAS_SCORE_STORE_DISK_GB"] = f"{args.store_disk_gb:g}"
-    atlas = ["spark", "serve", "--model-from-path", args.model, "--model-name", "m",
-             "--port", str(ATLAS_PORT), *flags]
-    harness = [sys.executable, "-m", "tools.sparkscore.server", "--backend", "score",
-               "--backend-url", f"http://127.0.0.1:{ATLAS_PORT}", "--backend-model", "m",
-               "--tokenizer", args.model, "--host", "0.0.0.0", "--port", str(args.port),
-               *shlex.split(serve["harness_args"])]
+            flags += ["--store-dir", args.store_dir, "--store-disk-gb", f"{args.store_disk_gb:g}"]
+
+    glitter_cmd = [
+        "glitter",
+        "serve-sparkscore",
+        "--model",
+        pack_dir,
+        "--host",
+        "0.0.0.0",
+        "--port",
+        str(args.port),
+        "--precision",
+        precision,
+        *flags,
+    ]
     if args.knowledge_dir and os.path.isdir(args.knowledge_dir):
-        harness += ["--knowledge-dir", args.knowledge_dir]
-    return env, atlas, harness
+        glitter_cmd += ["--knowledge-dir", args.knowledge_dir]
+    return env, pack_cmd, glitter_cmd
 
 
-def wait_healthy(url, proc, seconds):
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        if proc.poll() is not None:
-            return False
-        try:
-            with urllib.request.urlopen(url, timeout=2) as r:
-                if r.status == 200:
-                    return True
-        except OSError:
-            pass
-        time.sleep(1)
-    return False
+def ensure_packed(pack_cmd, pack_dir):
+    if pack_cmd is None:
+        return True
+    stamp = os.path.join(pack_dir, ".packed")
+    manifest = os.path.join(pack_dir, "sparkle.json")
+    if os.path.isfile(stamp) and os.path.isfile(manifest):
+        return True
+    os.makedirs(pack_dir, exist_ok=True)
+    print("pack:", shlex.join(pack_cmd), flush=True)
+    rc = subprocess.call(pack_cmd)
+    if rc != 0:
+        return False
+    with open(stamp, "w") as f:
+        f.write("ok\n")
+    return True
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--checkpoint", default=os.environ.get("SPARKSCORE_CHECKPOINT", "d3-ultra-nvfp4"))
-    ap.add_argument("--model", default="/model", help="converted checkpoint directory (mounted)")
+    ap.add_argument("--model", default="/model", help="converted checkpoint directory or pre-packed Glitter bundle")
+    ap.add_argument("--pack-dir", default=os.environ.get("SPARKSCORE_PACK_DIR", "/packs"),
+                    help="writable cache directory for packed Glitter .glit bundles")
     ap.add_argument("--port", type=int, default=8015)
-    ap.add_argument("--precision", choices=sorted(PRECISION), default=os.environ.get("SPARKSCORE_PRECISION") or None)
-    ap.add_argument("--packs", type=int, default=int(os.environ["SPARKSCORE_PACKS"]) if os.environ.get("SPARKSCORE_PACKS") else None,
-                    help="knowledge packs Atlas holds (replaces the serve block's --score-packs; 0: off)")
+    ap.add_argument("--precision", choices=PRECISIONS, default=os.environ.get("SPARKSCORE_PRECISION") or None)
+    ap.add_argument(
+        "--packs",
+        type=int,
+        default=int(os.environ["SPARKSCORE_PACKS"]) if os.environ.get("SPARKSCORE_PACKS") else None,
+        help="knowledge packs held in UMA RAM (replaces checkpoints.json's --packs; 0: off)",
+    )
     ap.add_argument("--knowledge-dir", default=os.environ.get("SPARKSCORE_KNOWLEDGE_DIR", "/knowledge"))
-    ap.add_argument("--store-gb", type=float, default=float(os.environ.get("SPARKSCORE_STORE_GB") or 0),
-                    help="device memory for the image pack store, GiB (0: off)")
-    ap.add_argument("--store-disk-gb", type=float, default=float(os.environ.get("SPARKSCORE_STORE_DISK_GB") or 0),
-                    help="the store's NVMe tier in --store-dir, GiB (0: off; needs --store-gb)")
-    ap.add_argument("--store-dir", default="/store", help="a directory on NVMe for the store's tier (mounted)")
+    ap.add_argument(
+        "--store-gb",
+        type=float,
+        default=float(os.environ.get("SPARKSCORE_STORE_GB") or 0),
+        help="UMA RAM budget for the pack store, GiB (0: default count-capped mode)",
+    )
+    ap.add_argument(
+        "--store-disk-gb",
+        type=float,
+        default=float(os.environ.get("SPARKSCORE_STORE_DISK_GB") or 0),
+        help="NVMe spillover tier in --store-dir, GiB (0: off; needs --store-gb)",
+    )
+    ap.add_argument("--store-dir", default="/store", help="NVMe directory for the store's spillover tier (mounted)")
     ap.add_argument("--print", action="store_true")
     args = ap.parse_args()
-    env, atlas, harness = commands(args)
+
+    env, pack_cmd, glitter_cmd = commands(args)
     if args.print:
-        print("env:", " ".join(f"{k}={v}" for k, v in env.items()))
-        print("atlas:", shlex.join(atlas))
-        print("harness:", shlex.join(harness))
+        if env:
+            print("env:", " ".join(f"{k}={v}" for k, v in env.items()))
+        if pack_cmd:
+            print("pack:", shlex.join(pack_cmd))
+        print("glitter:", shlex.join(glitter_cmd))
         return 0
-    if not os.path.isfile(os.path.join(args.model, "config.json")):
+
+    has_prepacked = os.path.isfile(os.path.join(args.model, "sparkle.json"))
+    if not has_prepacked and not os.path.isfile(os.path.join(args.model, "config.json")):
         print(f"no checkpoint at {args.model}: mount the converted model there (./start.sh does)", file=sys.stderr)
         return 2
 
-    procs = []
-
-    def stop(*_):
-        for p in procs:
-            if p.poll() is None:
-                p.terminate()
-        for p in procs:
-            try:
-                p.wait(timeout=30)
-            except subprocess.TimeoutExpired:
-                p.kill()
-
-    signal.signal(signal.SIGTERM, lambda *_: (stop(), sys.exit(0)))
-    signal.signal(signal.SIGINT, lambda *_: (stop(), sys.exit(0)))
-
-    print("atlas:", shlex.join(atlas), flush=True)
-    procs.append(subprocess.Popen(atlas, env={**os.environ, **env}))
-    if not wait_healthy(f"http://127.0.0.1:{ATLAS_PORT}/health", procs[0], 900):
-        print("Atlas did not become healthy", file=sys.stderr)
-        stop()
+    pack_dir = glitter_cmd[glitter_cmd.index("--model") + 1]
+    if not ensure_packed(pack_cmd, pack_dir):
+        print("failed to pack Glitter .glit bundle", file=sys.stderr)
         return 1
-    print("harness:", shlex.join(harness), flush=True)
-    procs.append(subprocess.Popen(harness, cwd=HERE))
-    while True:
-        for p in procs:
-            if p.poll() is not None:
-                print(f"{p.args[0]} exited with {p.returncode}; stopping", file=sys.stderr, flush=True)
-                stop()
-                return p.returncode or 1
-        time.sleep(1)
+
+    print("glitter:", shlex.join(glitter_cmd), flush=True)
+    full_env = {**os.environ, **env}
+    os.execvpe(glitter_cmd[0], glitter_cmd, full_env)
 
 
 if __name__ == "__main__":

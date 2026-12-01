@@ -2,8 +2,13 @@ SparkScore
 Copyright 2026 the SparkScore contributors
 Licensed under AGPL-3.0-only (LICENSE).
 
-The Atlas engine is built from Enntity/atlas at the commit in
-install/atlas-source.json (AGPL-3.0-only).
+The Glitter inference engine is built from Enntity/glitter at the commit in
+install/glitter-source.json (AGPL-3.0-only). Glitter's SparkScore Sparkle
+builds on SM121 GDN, paged-attention, and W4A8/FP8 prefill kernel work from
+Atlas (Atlas-Inf/atlas and Enntity/atlas, AGPL-3.0-only) alongside native
+cuBLASLt NVFP4 All4 kernels, coalesced warp-row quantizers, UMA+NVMe FP8 pack
+storage, a native 27-layer Qwen3.5/3.8 ViT encoder, and a standalone C++20
+HTTP/1.1 server.
 
 The request and response shape follows TypeSafe AI's published System One API
 (docs.typesafe.ai). SparkScore is not affiliated with TypeSafe AI. "Jev" is

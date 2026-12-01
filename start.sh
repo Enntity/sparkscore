@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # SparkScore on one DGX Spark: typed, calibrated decisions from d3-ultra 27B
-# NVFP4, served by Atlas.
+# NVFP4, served natively by Glitter (C++20/CUDA SM121).
 #
 #   ./start.sh                 prepare whatever is missing (image, weights), serve, then smoke-test
 #   ./start.sh --precision w4a8   the same, with W4A8 instead of the W4A4 default
@@ -10,18 +10,18 @@
 #   ./start.sh stop | status | logs
 #   ./start.sh smoke           send one typed request and check the answer
 #
-# FROM_SOURCE=1 builds the image (Atlas at install/atlas-source.json + the
-# harness) and converts d3-ultra yourself (about 96 GB of disk) instead.
+# FROM_SOURCE=1 builds the image (Glitter at install/glitter-source.json, ~30 s)
+# and converts d3-ultra yourself (about 96 GB of disk) instead.
 #
 # Settings (environment or .env): MODEL_ROOT (default ~/models/sparkscore),
 # PORT (8015), BIND (127.0.0.1; 0.0.0.0 to serve your network), IMAGE (a
 # specific image), SPARKSCORE_API_KEY (bearer key), KNOWLEDGE_DIR (a folder of
 # *.md / *.txt documents, usable by name as knowledge_name, their packs built at
 # startup), PACKS (knowledge packs held, default 8; 0 turns them off), STORE_GB
-# (device memory for the photo pack store, e.g. 20: every image pack is kept,
-# so a photo asked a new question skips its encoding), STORE_DIR and
-# STORE_DISK_GB (a directory on the NVMe and its budget, e.g. 300: packs past
-# STORE_GB go there and are read back ahead of their passes).
+# (UMA RAM budget for the pack store, e.g. 20: every image pack is kept, so a
+# photo asked a new question skips its encoding), STORE_DIR and STORE_DISK_GB
+# (a directory on NVMe and its budget, e.g. 300: evicted packs spill there and
+# reload cleanly on demand).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 if [[ -f .env ]]; then set -a; . ./.env; set +a; fi
@@ -35,11 +35,12 @@ if [[ ${1:-} == --precision ]]; then PRECISION=${2:?--precision needs w4a4 or w4
 say() { printf '\033[1m== %s\033[0m\n' "$*"; }
 image() { echo "${IMAGE:-$(install/build.sh --tag)}"; }
 model=$MODEL_ROOT/d3-ultra-NVFP4
+packs_cache=$MODEL_ROOT/.glitter-packs
 
 build() {
   has_image && return
   if [[ ${FROM_SOURCE:-0} != 1 && -z ${IMAGE:-} ]] && docker pull "$(image)"; then return; fi
-  say "building $(image) (Atlas from source: 20-40 minutes the first time)"; install/build.sh
+  say "building $(image) (Glitter C++20/CUDA SM121 from source: ~30 seconds)"; install/build.sh
 }
 has_image() { docker image inspect "$(image)" >/dev/null 2>&1; }
 convert() {
@@ -51,21 +52,28 @@ smoke() { python3 install/smoke.py "http://127.0.0.1:$PORT"; }
 
 serve() {
   docker rm -f "$NAME" >/dev/null 2>&1 || true
+  mkdir -p "$packs_cache"
   say "serving $(image) on $BIND:$PORT${PRECISION:+ ($PRECISION)}"
   docker run -d --name "$NAME" --gpus all --ipc=host --restart unless-stopped \
-    -p "$BIND:$PORT:8015" -v "$model:/model:ro" \
+    -p "$BIND:$PORT:8015" \
+    -v "$model:/model:ro" \
+    -v "$packs_cache:/packs" \
     ${SPARKSCORE_API_KEY:+-e SPARKSCORE_API_KEY} ${PRECISION:+-e SPARKSCORE_PRECISION=$PRECISION} \
     ${PACKS:+-e SPARKSCORE_PACKS=$PACKS} ${KNOWLEDGE_DIR:+-v "$(cd "$KNOWLEDGE_DIR" && pwd):/knowledge:ro"} \
     ${STORE_GB:+-e SPARKSCORE_STORE_GB=$STORE_GB} \
     ${STORE_DIR:+-v "$(mkdir -p "$STORE_DIR" && cd "$STORE_DIR" && pwd):/store" -e SPARKSCORE_STORE_DISK_GB=${STORE_DISK_GB:-100}} \
     "$(image)" >/dev/null
-  say "waiting for the model to load (about a minute)"
+  if [[ -f "$packs_cache/d3-ultra-nvfp4-${PRECISION:-w4a4}/.packed" ]]; then
+    say "waiting for Glitter to load (~1.5 seconds)"
+  else
+    say "packing .glit bundle on first run (~2-3 minutes, cached in $packs_cache) then loading (~1.5 s)"
+  fi
   for _ in $(seq 1 600); do
     curl -sf "http://127.0.0.1:$PORT/health" >/dev/null 2>&1 && { say "ready: http://$BIND:$PORT/v1/systemone"; return 0; }
     [[ $(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null) == true ]] || { docker logs --tail 40 "$NAME" >&2; echo 'the server exited' >&2; exit 1; }
-    sleep 2
+    sleep 1
   done
-  docker logs --tail 40 "$NAME" >&2; echo 'not ready after 20 minutes' >&2; exit 1
+  docker logs --tail 40 "$NAME" >&2; echo 'not ready after 10 minutes' >&2; exit 1
 }
 
 case ${1:-up} in
@@ -76,9 +84,9 @@ case ${1:-up} in
   smoke) smoke ;;
   stop) docker rm -f "$NAME" >/dev/null 2>&1 && say stopped || true ;;
   status) docker ps -a --filter "name=^$NAME\$" --format '{{.Names}}  {{.Status}}  {{.Image}}'
-          docker exec "$NAME" python3 -c 'import json; m=json.load(open("/opt/sparkscore/atlas-source.json")); print("engine:", m["repository"], m["branch"], m["commit"])' 2>/dev/null || true
+          docker exec "$NAME" python3 -c 'import json; m=json.load(open("/opt/sparkscore/glitter-source.json")); print("engine:", m["repository"], m["branch"], m["commit"])' 2>/dev/null || true
           docker exec "$NAME" sh -c 'echo "precision: ${SPARKSCORE_PRECISION:-w4a4}"' 2>/dev/null || true
           curl -sf "http://127.0.0.1:$PORT/v1/limits" && echo ;;
   logs) docker logs -f --tail 100 "$NAME" ;;
-  *) sed -n '2,20p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,25p' "$0" >&2; exit 2 ;;
 esac

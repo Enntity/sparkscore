@@ -10,8 +10,10 @@ distribution per question, from one forward pass of the engine. Nothing is
 generated, so there is nothing to parse and nothing to hallucinate.
 
 SparkScore serves [d3-ultra](https://huggingface.co/vllm-sr/d3-ultra) (27B, by
-the vLLM Semantic Router team) quantized to NVFP4, on the
-[Atlas](https://github.com/Atlas-Inf/atlas) inference engine. The API has the
+the vLLM Semantic Router team) quantized to NVFP4, on the native
+[Glitter](https://github.com/Enntity/glitter) C++20/CUDA SM121 inference engine
+(building on SM121 GDN and paged-attention kernel work from
+[Atlas](https://github.com/Atlas-Inf/atlas)). The API has the
 shape of TypeSafe's Jev decision API, and it accepts the model name
 `jev-latest`, so a Jev client needs only a new base URL. It runs on your own hardware, so the data you score stays
 on the box.
@@ -21,36 +23,42 @@ on the box.
 ## Results on one DGX Spark
 
 JevBench v1.6.1, the 231 public items, latency per question measured at the
-harness:
+endpoint:
 
-| Engine | Accuracy | Brier | p50 | p95 |
-|---|---:|---:|---:|---:|
-| **SparkScore, d3-ultra NVFP4 (W4A4, the default)** | 90.9% | 0.118 | **146 ms** | **1.05 s** |
-| SparkScore, d3-ultra NVFP4 (W4A8, `--precision w4a8`) | **92.2%** | **0.115** | 158 ms | 1.31 s |
-| d3-ultra, d3's own BF16 runtime, same Spark | 91.3% | 0.117 | 633 ms | 3.07 s |
-| KnowLine-35B-A3B NVFP4, SparkScore | 87.4% | 0.165 | 176 ms | 1.21 s |
+| Engine | Accuracy | Brier | ECE | p50 | p95 |
+|---|---:|---:|---:|---:|---:|
+| **SparkScore (Glitter), d3-ultra NVFP4 W4A4 (default)** | 90.9% | 0.119 | **0.027** | **107 ms** | **0.80 s** |
+| SparkScore (Glitter), d3-ultra NVFP4 W4A8 (`--precision w4a8`) | **91.3%** | **0.113** | 0.042 | 145 ms | 1.24 s |
+| SparkScore (Atlas, previous), d3-ultra NVFP4 W4A4 | 90.9% | 0.118 | 0.029 | 146 ms | 1.05 s |
+| d3-ultra, d3's own BF16 runtime, same Spark | 91.3% | 0.117 | 0.029 | 633 ms | 3.07 s |
+| KnowLine-35B-A3B NVFP4, SparkScore (historical) | 87.4% | 0.165 | — | 176 ms | 1.21 s |
 
-- **Same model, 4.3× faster.** d3's own runtime scores the same items within
-  one point at 633 ms. SparkScore reads the state and every question in one
-  pass and runs the matrix multiplies on the Spark's FP4 tensor cores.
-- **W4A4 or W4A8.** On JevBench, 4 items are right only under W4A8 and 1 only
-  under W4A4 (exact McNemar p = 0.38). Across 2,966 kev-suite rows W4A4 gets 3
-  more right, and on a 1,000-row Decision Index sample it scores 0.756 against
-  0.749. W4A4 is the default because it is faster and no worse on the larger
-  suites.
+- **Same model, 5.9× faster than BF16 (1.36× faster than Atlas).** d3's own
+  runtime scores the same items within one point at 633 ms. Glitter runs a
+  single native C++20/CUDA process (`glitter serve-sparkscore`, zero Python
+  proxy hop), reading the state and every question in one pass over cuBLASLt
+  NVFP4 All4 tensor cores.
+- **~1.4 s cold start.** After a one-time `.glit` pack cached in
+  `$MODEL_ROOT/.glitter-packs`, Glitter loads the 16.02 GiB 27B + ViT bundle in
+  ~0.6 s and listens in ~1.4 s (vs ~60 s on Atlas).
+- **W4A4 or W4A8.** W4A4 (default) quantizes MLP, attention, and GDN projections
+  to NVFP4 (49-q BF16 oracle mean KL `0.01170`, 20.7% below Atlas W4A4's
+  `0.01475`). `--precision w4a8` keeps E4M3 activations (48/49 oracle agreement,
+  mean KL `0.00680`, JevBench `91.3%`, Brier `0.1135`, p50 `145 ms`).
 - **Many questions cost little more than one.** Twelve questions about one
-  1,300-token claim file take about 520 ms; one question about the same file
-  takes about 210 ms.
-- **Engine.** One score pass over 288 rows (the JevBench median) takes 139 ms,
-  against a hardware limit near 75 ms. Long passes run at about 130 TFLOPS.
+  1,300-token claim file take **440 ms** (`4.7 ms/question` incremental); one
+  question about the same file takes **384 ms**.
+- **Engine.** One score pass over 288 rows (the JevBench median) takes **104 ms**
+  (vs 139 ms on Atlas), and 4,128 rows take **1,145 ms** (vs 1,579 ms on Atlas).
 
 Every number has receipts:
-[results/2026-11-07-d3-ultra-w4a4](results/2026-11-07-d3-ultra-w4a4/RESULT.md)
-(the default),
-[final-latency](results/2026-11-07-d3-ultra-final-latency/RESULT.md) and
-[final-accuracy](results/2026-11-07-d3-ultra-final-accuracy/RESULT.md) (W4A8),
-and [activation-formats](results/2026-11-07-activation-formats/RESULT.md) (why
-these 4-bit formats). [docs/REPRODUCE.md](docs/REPRODUCE.md) reruns them.
+[results/2026-12-01-glitter-engine](results/2026-12-01-glitter-engine/RESULT.md)
+(current Glitter default & W4A8), plus the historical Atlas baselines
+[2026-11-07-d3-ultra-w4a4](results/2026-11-07-d3-ultra-w4a4/RESULT.md),
+[final-latency](results/2026-11-07-d3-ultra-final-latency/RESULT.md),
+[final-accuracy](results/2026-11-07-d3-ultra-final-accuracy/RESULT.md),
+and [activation-formats](results/2026-11-07-activation-formats/RESULT.md).
+[docs/REPRODUCE.md](docs/REPRODUCE.md) reruns them.
 
 For public context: on the [Jev Decision Index](https://huggingface.co/datasets/multimodalart/decision-index-leaderboard)
 text board d3-ultra ranks 7th (full score 70.18, a submission by its authors).
@@ -59,7 +67,7 @@ That is the model's placement, not a SparkScore measurement.
 ## Quickstart
 
 You need one DGX Spark (GB10, DGX OS with Docker and the NVIDIA Container
-Toolkit), about 40 GB of free disk and an internet connection for the first
+Toolkit), about 45 GB of free disk and an internet connection for the first
 run.
 
 ```bash
@@ -68,24 +76,26 @@ cd sparkscore
 ./start.sh
 ```
 
-The first run is two downloads, about 6 GB of image and 22 GB of weights:
-under 10 minutes on a fast connection. Later runs start in about a minute.
+The first run downloads the image and 22 GB of weights and performs a one-time
+2.5-minute `.glit` pack cached in `~/models/sparkscore/.glitter-packs`. Every
+subsequent `./start.sh` boots and serves in **about 1.4 seconds**.
 
-1. **Image.** It pulls the SparkScore image (`ghcr.io/enntity/sparkscore`):
-   Atlas built at the commit pinned in
-   [install/atlas-source.json](install/atlas-source.json), plus the harness.
+1. **Image.** It pulls or builds the SparkScore image (`ghcr.io/enntity/sparkscore`):
+   Glitter built at the commit pinned in
+   [install/glitter-source.json](install/glitter-source.json) (~30 s from source).
 2. **Weights.** It downloads the NVFP4 weights
    ([Enntity/d3-ultra-NVFP4](https://huggingface.co/Enntity/d3-ultra-NVFP4),
    22 GB, Apache-2.0) at a pinned revision, and checks every file against
    [install/d3-ultra-nvfp4.sha256](install/d3-ultra-nvfp4.sha256).
-3. **Serve and smoke-test.** It serves on `127.0.0.1:8015` and sends one
-   smoke request.
+3. **Pack, serve and smoke-test.** On first launch `install/serve.py` packs a
+   256B-aligned `.glit` bundle, then `exec`s `glitter serve-sparkscore` on
+   `127.0.0.1:8015` and sends one smoke request.
 
-**To build everything yourself:** `FROM_SOURCE=1 ./start.sh` compiles Atlas
-from source (20–40 minutes). It also downloads d3-ultra and the ModelOpt
-format reference at pinned revisions and converts d3-ultra to NVFP4 (about
-96 GB of disk, 15 minutes). The conversion is deterministic, so the result
-matches the published weights byte for byte.
+**To build everything yourself:** `FROM_SOURCE=1 ./start.sh` compiles Glitter
+from source (~30 seconds, C++20 + CUDA 13.0 only, no Rust or CUTLASS). It also
+downloads d3-ultra and the ModelOpt format reference at pinned revisions and
+converts d3-ultra to NVFP4 (about 96 GB of disk, 15 minutes). The conversion is
+deterministic, so the result matches the published weights byte for byte.
 
 Then ask it something:
 
@@ -172,21 +182,23 @@ The engine encodes the document once, as a **knowledge pack**: its attention key
 request on it reads that state in place and never recomputes the document. A request can also send the text
 itself as `"knowledge"`; the pack is built on first use and held for later requests.
 
-| One DGX Spark, 40 tickets × 3 questions | House rules followed | p50 |
-|---|---:|---:|
-| No handbook | 6/35 | 167 ms |
-| 1.2K-token handbook in every request | 35/35 | 533 ms |
-| The same handbook as a knowledge pack | **35/35** | **165 ms** |
-| 12K-token handbook in every request | 35/35 | 5.43 s |
-| The same handbook as a knowledge pack | **35/35** | **191 ms** |
+| One DGX Spark, 40 tickets × 3 questions | House rules followed | p50 (Glitter) | p50 (Atlas) |
+|---|---:|---:|---:|
+| No handbook | 6/35 | **109 ms** | 167 ms |
+| 1.2K-token handbook in every request | 35/35 | **374 ms** | 533 ms |
+| The same handbook as a knowledge pack | **35/35** | **111 ms** | 165 ms |
+| 3.3K-token handbook as a knowledge pack | **35/35** | **118 ms** | 155 ms |
+| 12K-token handbook in every request | 35/35 | **4.02 s** | 5.43 s |
+| The same handbook as a knowledge pack | **35/35** | **151 ms** | 191 ms |
 
-Receipts are in [results/2026-11-08-knowledge-packs](results/2026-11-08-knowledge-packs/RESULT.md), and the
+Receipts are in [results/2026-12-01-glitter-engine](results/2026-12-01-glitter-engine/RESULT.md) and
+[results/2026-11-08-knowledge-packs](results/2026-11-08-knowledge-packs/RESULT.md), and the
 research behind the feature is in [docs/paperlets/knowledge-packs.md](docs/paperlets/knowledge-packs.md).
 
 Details:
 - **API:** `knowledge`, `knowledge_name` and `/v1/knowledge` are in [docs/API.md](docs/API.md#knowledge).
-- **Packs held:** Atlas holds up to 8 packs by default (`PACKS` changes it) and evicts the least recently used
-  first. The harness re-sends an evicted pack by itself.
+- **Packs held:** Glitter holds up to 8 packs in UMA pinned memory by default (`PACKS` changes it;
+  `STORE_GB` switches to byte-budgeted mode with optional NVMe spillover) and evicts the least recently used first.
 
 ## Images
 
@@ -244,70 +256,74 @@ Details:
 
 A decision request is a long state followed by short questions. Most servers
 run each question as its own prompt, so the state is read once per question.
-SparkScore sends Atlas one **score pass**:
+Glitter (`glitter serve-sparkscore`) handles HTTP/1.1, BPE tokenization,
+`d3-ultra` prompt rendering, pack storage, vision encoding, and scoring in a
+single native C++20/CUDA process using one **score pass**:
 
-- **Rows.** The state's rows come first, followed by every question's branch.
-- **State.** The Gated DeltaNet layers fork the state's recurrent state into
-  each branch.
-- **Attention.** The attention layers share the state's KV.
+- **Rows.** The state's rows come first, followed by every question's branch
+  with zero tail replay (partial tail KV blocks are copied on-device).
+- **State.** Gated DeltaNet layers fork each head's recurrent state into its
+  slotless branches in place, without allocating per-branch SSM slots.
+- **Attention.** Full-attention layers share the head's paged KV blocks via
+  TMA-backed 128-row GQA tiles.
 - **Prefix-bidirectional attention.** Within the state block, attention is
-  bidirectional, which is how d3-ultra was trained.
-- **Head.** The head computes logits only at each branch's option tokens.
+  bidirectional, matching d3-ultra's training mask.
+- **Head.** The GPU gathers only each branch's final row and computes exact
+  FP32 dot products against the candidate option readout vectors.
 
 So the weights are read once per request, however many questions it has, and
-concurrent requests merge into one pass.
+concurrent requests coalesce into shared passes with bit-exact merged-vs-solo
+invariance (`max |Δp| = 0.000000`).
 
-The dense 27B prefill kernels behind it use the GB10's FP4 tensor cores
-directly (`mma.sync kind::mxf4nvf4`). NVFP4 weights meet NVFP4 tokens for the
-MLP and attention, and FP8 meets FP8 for the Gated DeltaNet projections. One
-CTA computes each output in a fixed order, so a request scores the same alone
-or merged with others.
+The dense 27B prefill path uses Blackwell `cuBLASLt` NVFP4 (`All4`: MLP,
+attention, and GDN projections quantized to block-16 NVFP4 with coalesced
+warp-row quantizers) for W4A4, and SM121 W4A8 + FP8 kernels for `--precision
+w4a8`.
 
-The details, the cost model and the roofline are in
-[docs/ENGINE.md](docs/ENGINE.md).
+The details, cost model and roofline are in [docs/ENGINE.md](docs/ENGINE.md).
 
 ## Limitations
 
-- **Hardware.** One DGX Spark (GB10) only. The kernels are written for its
-  tensor cores and memory system.
+- **Hardware.** One DGX Spark (GB10, SM121) only. The kernels are written for
+  its tensor cores and unified memory architecture.
 - **Input.** Text and images: up to 8 images per request as base64 data URLs
   in d3-ultra's own `images` field, read by every question (see
   [Images](#images)). TypeSafe's `assets` field, `box` and track questions
   are not served; a video is read as frames, each an image (`demo/watch.html`).
 - **Length.** A question's prompt may be up to 32,768 tokens, a request up to
   65,536 tokens and 256 questions. Longer requests are refused, not
-  truncated. Atlas splits a request with several questions into more than one
-  pass when it doesn't fit one (about 38,000 rows).
-- **Latency under load.** Latency grows with load. 16 concurrent requests
-  finish in about 3 s, against 0.2 s for one. The engine merges requests into
-  shared passes, but one Spark has one GPU.
+  truncated. Glitter splits requests exceeding 16,384 tokens or 128 branches
+  into multiple passes automatically while reusing the prefix pack across chunks.
+- **Latency under load.** Latency grows with load. 16 concurrent 460-row
+  requests finish in **1.97 s** (vs 2.98 s on Atlas), against **132 ms** for
+  one, with `max |Δp| = 0.000000`.
 - **Calibration.** The readout temperatures are fitted on held-out kev data.
   For your own task, check calibration on your own labels before choosing
   thresholds (`tools/sparkscore/calibrate.py`).
-- **Knowledge packs.** A pack is one block that never reads the ticket, which is a small change to d3's
-  attention. Its answers match the knowledge in the request on 117 of 120 questions at 1.2K, 3.3K and 12K
-  tokens. Each held pack keeps one of the engine's 32 sequence slots.
-- **Precision.** W4A4 shifts d3-ultra's probabilities slightly against its
-  BF16 runtime: mean KL 0.015 on a 49-question reference set, with the same
-  answer on 47 of 49. If you need the closest match to BF16, use
-  `--precision w4a8`.
+- **Knowledge packs.** A pack is one block that never reads the ticket, which is
+  a small change to d3's attention. Its answers follow 35/35 handbook rules and
+  match d3 BF16 on 118/120 questions (mean KL `0.0079`). Packs live in UMA
+  pinned host memory (directly GPU-readable on GB10) with optional NVMe
+  spillover, so they do not consume finite sequence slots.
+- **Precision.** W4A4 All4 shifts d3-ultra's probabilities slightly against its
+  BF16 runtime: mean KL `0.01170` on the 49-question reference set (`47/49`
+  exact agreement). If you need the closest match to BF16, use
+  `--precision w4a8` (`48/49`, mean KL `0.00680`, JevBench `91.3%`, Brier `0.1135`).
 
 ## The engine
 
-The score path and its kernels are upstream in Atlas
-([Atlas-Inf/atlas#331](https://github.com/Atlas-Inf/atlas/pull/331)). Knowledge packs
-([Atlas-Inf/atlas#332](https://github.com/Atlas-Inf/atlas/pull/332)) and images with the pack store
-([Atlas-Inf/atlas#397](https://github.com/Atlas-Inf/atlas/pull/397)) are proposed upstream. Until they merge,
-SparkScore builds Atlas from the [`Enntity/atlas`](https://github.com/Enntity/atlas) branch named in
-[install/atlas-source.json](install/atlas-source.json). Once they are upstream, `install/repin.sh` moves the pin to
-Atlas-Inf, and nothing else changes.
+SparkScore builds [Glitter](https://github.com/Enntity/glitter) from the commit
+and tree hash pinned in [install/glitter-source.json](install/glitter-source.json)
+(`install/repin.sh` moves the pin). Glitter's `sparkles/sparkscore` plugin
+incorporates and extends SM121 GDN, paged-attention, and W4A8/FP8 kernel designs
+from [Atlas](https://github.com/Atlas-Inf/atlas).
 
 ## Repository
 
 | Path | Contents |
 |---|---|
-| `start.sh`, `install/` | Install, image, conversion, entry point and smoke test. |
-| `tools/sparkscore/` | The harness: the Jev-compatible server, prompt templates, answer math, calibration and benchmark runners. |
+| `start.sh`, `install/` | Install, Glitter Docker build, weight fetch/conversion, entrypoint and smoke test. |
+| `tools/sparkscore/` | Reference Python harness, prompt templates, answer math, calibration and benchmark runners. |
 | `tools/nvfp4_convert.py` | A bit-exact reproduction of ModelOpt's NVFP4/FP8 weight quantization. |
 | `demo/` | The live demo and its recorder. |
 | `results/` | Dated results, each with raw receipts and `SHA256SUMS`. |
@@ -318,7 +334,7 @@ Atlas-Inf, and nothing else changes.
 - **Model.** d3-ultra is by the vLLM Semantic Router team (Apache-2.0). Its
   NVFP4 format follows NVIDIA ModelOpt through the
   `a2genesis/Qwen3.8-27B-NVFP4` reference (Apache-2.0).
-- **Engine.** Atlas is AGPL-3.0.
+- **Engine.** Glitter (`Enntity/glitter`) and Atlas (`Atlas-Inf/atlas`) are AGPL-3.0.
 - **API shape.** It follows TypeSafe's Jev API.
 - **Benchmarks.** JevBench, the Decision Index and kev-suites are by their
   respective authors; see [docs/COMPETITORS.md](docs/COMPETITORS.md).

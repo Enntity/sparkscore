@@ -16,42 +16,42 @@ python3 install/smoke.py         # one typed request, checked
 `install/convert.sh` has already checked that your converted weights match
 the reference build byte for byte (`install/d3-ultra-nvfp4.sha256`).
 
-## 2. Agreement with d3-ultra's own runtime (2 minutes)
+## 2. Agreement with d3-ultra's own runtime (1 minute)
 
 d3's BF16 runtime recorded its answers to 49 questions with their exact
-prompt tokens (`tools/sparkscore/bench/data/`). Feed the same tokens to Atlas
-and compare:
+prompt tokens (`tools/sparkscore/bench/data/`). Feed the same tokens directly to
+Glitter's `/v1/score` endpoint (served on the same port `8015`) and compare:
 
 ```bash
-docker exec sparkscore /opt/venv/bin/python tools/sparkscore/bench/oracle_check.py
+docker exec sparkscore /opt/venv/bin/python tools/sparkscore/bench/oracle_check.py http://127.0.0.1:8015
 ```
 
 | Build | `prefix_bidir`: same answer | mean KL |
 |---|---:|---:|
-| W4A4 (default) | 47/49 | 0.0148 |
-| W4A8 (`./start.sh --precision w4a8`) | 48/49 | 0.0055 |
+| Glitter W4A4 All4 (default) | 47/49 | **0.0117** |
+| Glitter W4A8 (`./start.sh --precision w4a8`) | **48/49** | **0.0068** |
 
 The second line it prints, plain causal attention, shows why the
 prefix-bidirectional mask matters: d3-ultra was trained with it.
 
-## 3. Engine time per pass (5 minutes)
+## 3. Engine time per pass (3 minutes)
 
 ```bash
-docker exec sparkscore /opt/venv/bin/python tools/sparkscore/bench/engine_sweep.py http://127.0.0.1:8081 64,256,1024,4096 1
-docker exec sparkscore /opt/venv/bin/python tools/sparkscore/bench/engine_sweep.py http://127.0.0.1:8081 2048 2
-docker exec sparkscore /opt/venv/bin/python tools/sparkscore/bench/concurrency.py http://127.0.0.1:8081 1 2 4 8 16
+docker exec sparkscore /opt/venv/bin/python tools/sparkscore/bench/engine_sweep.py http://127.0.0.1:8015 64,256,1024,4096 1
+docker exec sparkscore /opt/venv/bin/python tools/sparkscore/bench/engine_sweep.py http://127.0.0.1:8015 2048 2
+docker exec sparkscore /opt/venv/bin/python tools/sparkscore/bench/concurrency.py http://127.0.0.1:8015 1 2 4 8 16
 ```
 
-Expected, W4A4, median engine time:
+Expected, Glitter W4A4 All4, median engine time:
 
 | Rows | 96 | 288 | 1,056 | 2,112 (N = 2) | 4,128 |
 |---|---:|---:|---:|---:|---:|
-| ms | 101 | 139 | 372 | 788 | 1,579 |
+| ms | **78.6** | **104.1** | **310.5** | **583.5** | **1,145.0** |
 
 `concurrency.py`'s last column must be 0.0000: a request merged with others
 scores exactly as it does alone.
 
-## 4. JevBench public, three runs (about 15 minutes)
+## 4. JevBench public, three runs (about 3 minutes)
 
 ```bash
 git clone https://github.com/fstandhartinger/jevbench ../jevbench
@@ -63,9 +63,10 @@ for i in 1 2 3; do
 done
 ```
 
-Expected: 210 of 231 right (90.9%), Brier 0.118, p50 146–148 ms and p95
-1.05–1.06 s on every run (W4A4). The answers are deterministic, so all three
-runs score the same. The latency spread is run-to-run noise.
+Expected: 210 of 231 right (90.9%), Brier 0.119, ECE 0.027, p50 **107–108 ms**
+and p95 **0.80–0.81 s** on every run (W4A4 All4). The answers are deterministic,
+so all three runs score identically. Under `--precision w4a8`, expect 211/231
+(91.3%), Brier 0.1135, p50 145 ms and p95 1.24 s.
 
 ## 5. The larger suites
 
