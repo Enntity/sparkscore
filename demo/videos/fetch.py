@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 """Fetch the video demo's film: Tears of Steel (Blender Foundation, mango.blender.org, CC BY 3.0), 720p,
 cut to its story (the credits dropped) as a browser-ready H.264 MP4: tears_of_steel.mp4 here.
     python3 demo/videos/fetch.py"""

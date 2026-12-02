@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 """Named knowledge: documents registered once and used by name.
 
 A request can send `knowledge` (the text itself) or `knowledge_name` (a

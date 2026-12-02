@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 # SparkScore on one DGX Spark: typed, calibrated decisions from d3-ultra 27B
 # NVFP4, served natively by Glitter (C++20/CUDA SM121).
 #

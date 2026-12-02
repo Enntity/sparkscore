@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 """A Jev-compatible System One server in front of Atlas.
 
     python3 -m tools.sparkscore.server --backend echo --backend-url http://127.0.0.1:8000

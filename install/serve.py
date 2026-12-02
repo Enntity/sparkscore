@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 """The SparkScore container entry point: one native Glitter SM121 server on
 0.0.0.0:8015 (zero Python proxy hop), configured from install/checkpoints.json.
 

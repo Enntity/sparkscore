@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 """Image inputs: header sizes, d3-ultra's resize geometry, data URL checks, and the server's images path."""
 
 import base64

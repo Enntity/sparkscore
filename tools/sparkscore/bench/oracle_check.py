@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 """Compare Atlas's /v1/score with d3-ultra's own BF16 runtime, question by question.
 
     oracle_check.py [ATLAS_URL] [REFERENCE.jsonl] [decision_config.json]

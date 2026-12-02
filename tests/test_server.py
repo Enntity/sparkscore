@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 """Server request handling and the two Atlas backends, with a fake renderer
 and a fake Atlas. No GPU, tokenizer or network needed."""
 

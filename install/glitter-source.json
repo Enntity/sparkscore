@@ -2,14 +2,14 @@
   "schema": "sparkscore.glitter-engine-source/v1",
   "note": "Glitter C++20/CUDA SM121 SparkScore engine (sparkles/sparkscore): cuBLASLt NVFP4 All4 + W4A8 fallback, slotless branch scheduling with bit-exact merged-vs-solo coalescing, UMA+NVMe FP8 knowledge & image pack store, native 27-layer Qwen3.5/3.8 ViT vision encoder, and standalone HTTP/1.1 server (`glitter serve-sparkscore`). Update via `install/repin.sh <commit>`.",
   "repository": "https://github.com/Enntity/glitter.git",
-  "branch": "feat/sparkscore-engine",
-  "commit": "bac9fd06882325cbc177c79ca0687ce674d26418",
-  "tree": "7fced4fb545e6af464ec10a4da8acf38cd444c4c",
+  "branch": "feat/sparkscore-apache2",
+  "commit": "bbabbd5f0f9e6696fa08267aea0712f7eca00cca",
+  "tree": "1c85f069be28c73c1bd48e381c17fa36a6e20f31",
   "target": {
     "hw": "gb10",
     "arch": "sm_121a",
     "model": "qwen3.8-27b",
     "quant": "nvfp4"
   },
-  "license": "AGPL-3.0-only"
+  "license": "Apache-2.0"
 }

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 # Context: build.sh's pinned Glitter checkout (engine/), install/ and tools/.
 # Pure C++20 + CUDA 13.0 SM121 build (no Rust, no Cargo, no CUTLASS): compiles
 # in ~30 seconds on one DGX Spark.
@@ -37,13 +37,14 @@ COPY install/serve.py install/checkpoints.json /opt/sparkscore/
 COPY install/glitter-source.json /opt/sparkscore/glitter-source.json
 COPY LICENSE NOTICE /opt/sparkscore/
 ENV LD_LIBRARY_PATH=/usr/local/nvidia/lib:/usr/local/nvidia/lib64:/usr/local/cuda/lib64:/usr/local/bin
+ENV GLITTER_SPARKLE_PATH=/usr/local/bin/sparkles
 ENV PYTHONDONTWRITEBYTECODE=1
 EXPOSE 8015
 HEALTHCHECK --interval=10s --timeout=3s --start-period=300s CMD curl -sf http://127.0.0.1:8015/health || exit 1
 # The image's identity is the git trees of install/ and tools/ (its tag).
 ARG SOURCE_TREE
 RUN test -n "$SOURCE_TREE"
-LABEL org.opencontainers.image.licenses="AGPL-3.0-only" \
+LABEL org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.source="https://github.com/Enntity/sparkscore" \
       io.enntity.sparkscore.source-tree="$SOURCE_TREE"
 WORKDIR /opt/sparkscore

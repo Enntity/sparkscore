@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 # Download d3-ultra and the ModelOpt format reference at their pinned revisions,
 # convert d3-ultra to NVFP4, validate the result and check it against the
 # published checksums. Runs in NVIDIA's PyTorch container on this Spark's GPU.

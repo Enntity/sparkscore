@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 """Send one typed request to a running SparkScore and check the answers.
 
     python3 install/smoke.py [http://127.0.0.1:8015]

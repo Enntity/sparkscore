@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 # Download the published NVFP4 checkpoint (the output of install/convert.sh)
 # at its pinned revision and check every file against install/d3-ultra-nvfp4.sha256.
 #

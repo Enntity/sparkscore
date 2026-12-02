@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 // Shared helpers for the image demos (camera.html, photos.html, firehose.html): the stage fit, one /v1/systemone call with
 // images, a rolling rate meter, and the sample photo library (photos/manifest.json, fetched by photos/fetch.py).
 const Vision = (() => {

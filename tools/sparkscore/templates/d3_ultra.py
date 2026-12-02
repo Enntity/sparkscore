@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 # Adapted from vllm-sr/d3-ultra d3_format.py / d3_runtime.py (Apache-2.0, Copyright 2026 vLLM Semantic Router Team).
 """Prompt template d3-ultra: the exact prompts of vllm-sr/d3-ultra.
 

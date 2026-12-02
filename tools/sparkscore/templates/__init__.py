@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 """Versioned prompt templates, one module per VERSION ("knowline-gen1.5" is
 knowline_gen15.py). A module defines VERSION, INSTRUCTION, CUE,
 LABEL_PREFIX, text(), messages(), options() and question_block() for

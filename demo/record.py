@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 """Record demo scenes in autoplay to H.264 clips with headless Chromium.
 
     python3 demo/record.py inbox guard typing claims title:intro title:outro

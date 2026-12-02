@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 """Deterministic prompt rendering: (state, questions) -> token ids.
 
 The output is one shared prefix and one branch per question. A branch ends

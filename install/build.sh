@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 # Build the SparkScore image: Glitter at the pinned commit (glitter-source.json)
 # plus the install entrypoint and tools. The tag is derived from the git trees
 # of install/ and tools/, so the same checkout always builds the same tag.

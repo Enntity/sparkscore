@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 """Option probabilities -> Jev answer fields.
 
 The fields and formulas follow TypeSafe's system-one-adapter-python 0.2.1

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 # The SparkScore server: tokenizer and chat template only (no torch).
 # jinja2 is what transformers renders chat templates with.
 transformers>=5.22,<6  # tested: 5.22.1

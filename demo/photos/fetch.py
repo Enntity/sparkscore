@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 """Fetch the photo-demo library: COCO val2017 photos under CC BY 2.0 or CC BY-SA 2.0, listed through the
 phiyodr/coco2017 index on Hugging Face's dataset server. Writes NNN.jpg and manifest.json (file, size,
 license, Flickr source) here.   python3 demo/photos/fetch.py [N]"""

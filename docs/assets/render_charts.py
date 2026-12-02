@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 """Render SparkScore release charts from charts.html with headless Chromium.
 
     python3 docs/assets/render_charts.py

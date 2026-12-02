@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 """demo/serve.py: the image demos' proxy answers CORS only for its own loopback names and port, refuses
 requests addressed to another host, takes JSON bodies only, and never serves demo/out/."""
 

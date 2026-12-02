@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # From weight-space programming to knowledge packs
 
 *Teaching a decision model a private rulebook, and making it cheap*

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 """Engine time of one /v1/score pass: prefix length x branch count (median of 5).
 
     engine_sweep.py [ATLAS_URL] [LENGTHS] [BRANCH_COUNTS]

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 """Rendering checks against the real Qwen3.6-35B-A3B tokenizer.
 
 Needs transformers, tokenizers and jinja2, and the tokenizer files: a local

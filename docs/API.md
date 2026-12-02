@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # API reference
 
 SparkScore's HTTP API is served natively by Glitter (`glitter serve-sparkscore`),

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 // Video overlays for demo/record.py takes, drawn over a page's #stage while it is recorded (no page loads this
 // itself): a slow-motion title, a full-speed transition with a live badge, and narrative captions. The take
 // drives them through window.__ov.

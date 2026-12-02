@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 """Run a public harness against a /v1/systemone endpoint and keep receipts.
 
     python3 -m tools.sparkscore.bench.run smoke          --endpoint URL --model M [--out DIR]

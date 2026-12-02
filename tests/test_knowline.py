@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 """Template knowline-gen1.5 against KnowLine's own front end.
 
 Needs transformers, tokenizers and jinja2, and the KnowLine tokenizer: a

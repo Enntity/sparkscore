@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 """Atlas backends. Each scores (prefix, branches, option ids) and returns,
 per branch, the probabilities of its options normalised over those options,
 plus the number of prompts the engine had to run.

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 """nvfp4_convert.py on a tiny synthetic checkpoint (needs torch and safetensors).
 
 A reference in the ModelOpt MIXED_PRECISION layout (NVFP4 MLP and lm_head, FP8

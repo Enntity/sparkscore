@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 """Quantize a bf16 Qwen3.5/3.6 checkpoint (MoE or dense) into the on-disk format of a
 ModelOpt MIXED_PRECISION reference (nvidia/Qwen3.6-35B-A3B-NVFP4, ModelOpt 0.44.0, for
 the MoE models; a2genesis/Qwen3.8-27B-NVFP4, ModelOpt 0.45.0, for the dense 27B).

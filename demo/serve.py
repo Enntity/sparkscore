@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 """Serve the SparkScore demo page and proxy the API to a SparkScore server.
 
     python3 demo/serve.py [--port 8780] [--upstream http://127.0.0.1:8015]

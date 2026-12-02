@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 """Fit a readout temperature per question type on held-out kev rows.
 
     python3 -m tools.sparkscore.calibrate --fit RUN_DIR [RUN_DIR ...] --eval RUN_DIR [RUN_DIR ...]

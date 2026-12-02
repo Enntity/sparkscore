@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 // Synthetic demo content for the SparkScore demo. Every company, person,
 // host and number below is fictional.
 

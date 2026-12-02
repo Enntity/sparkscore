@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 # Adapted from PelaAI/KnowLine-35B-A3B-Gen1.5 knowline_layout.py / knowline_server.py (Apache-2.0).
 """Prompt template knowline-gen1.5: the exact prompts of KnowLine-35B-A3B Gen1.5.
 

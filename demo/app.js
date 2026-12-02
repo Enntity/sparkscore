@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 // SparkScore live demo. Every probability and every millisecond on screen
 // comes from a live /v1/systemone call; nothing is precomputed or overridden.
 "use strict";

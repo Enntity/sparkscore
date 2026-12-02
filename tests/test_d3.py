@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 """Template d3-ultra against d3's own front end.
 
 Needs transformers, tokenizers and jinja2, and the d3-ultra tokenizer: a

@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 <p align="center"><img src="docs/assets/banner.png" alt="SparkScore: typed decisions from d3-ultra 27B on one DGX Spark with Glitter. JevBench public 90.9%, p50 107 ms, 5.9× faster than d3's own runtime on the same Spark, 1.4 s boot." width="100%"></p>
 
 # SparkScore
@@ -342,12 +342,11 @@ from [Atlas](https://github.com/Atlas-Inf/atlas).
 - **Model.** d3-ultra is by the vLLM Semantic Router team (Apache-2.0). Its
   NVFP4 format follows NVIDIA ModelOpt through the
   `a2genesis/Qwen3.8-27B-NVFP4` reference (Apache-2.0).
-- **Engine.** Glitter (`Enntity/glitter`) and Atlas (`Atlas-Inf/atlas`) are AGPL-3.0.
+- **Engine.** Glitter (`Enntity/glitter`) is Apache-2.0.
 - **API shape.** It follows TypeSafe's Jev API.
 - **Benchmarks.** JevBench, the Decision Index and kev-suites are by their
   respective authors; see [docs/COMPETITORS.md](docs/COMPETITORS.md).
 
-SparkScore's code is AGPL-3.0-only ([LICENSE](LICENSE), [NOTICE](NOTICE)). If
-you serve it to others over a network, the AGPL asks you to offer them the
-source of your version. The converted weights you produce stay under the
-model's Apache-2.0 license.
+SparkScore's code is licensed under Apache-2.0 ([LICENSE](LICENSE),
+[NOTICE](NOTICE)). The converted weights you produce stay under the model's
+Apache-2.0 license.

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 """Image inputs: base64 data URLs as d3-ultra's own server takes them (PNG, JPEG or WebP), read only as far as
 their headers. The engine decodes the pixels; here each image's size gives its count of input tokens, which the
 prompt must hold as image pads (one per 32 x 32 pixels after d3's processor resizes it)."""
