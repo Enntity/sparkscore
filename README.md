@@ -157,9 +157,9 @@ The same `serve.py` also serves:
 - [demo/hn.html](demo/hn.html): the last 24 hours of Hacker News (live titles and domains from HN's public
   search API), read by four typed judgements per post (~20 ms/judgement, ~49 judgements/s on Glitter), plus
   your own yes/no question of every post and a reading profile as a knowledge pack;
-- [demo/antfarm.html](demo/antfarm.html) and [demo/village.html](demo/village.html): 160–300 autonomous
-  villagers in 2D and 3D whose every move is a live SparkScore decision (~44 ms/decision plain, ~57 ms with
-  the 10.5K-token village charter held as a knowledge pack).
+- [demo/village.html](demo/village.html): 300 autonomous villagers in 3D whose every move is a live
+  SparkScore decision (~44 ms/decision plain, ~57 ms with the 10.5K-token village charter held as a
+  knowledge pack).
 
 <p align="center"><img src="docs/assets/demo-claims.gif" alt="Insurance claim files scored live on Glitter: twelve typed decisions per file in one engine pass, ~380 ms per file" width="80%"></p>
 

@@ -438,8 +438,6 @@ setInterval(panels, 250);
 let last = performance.now();
 function frame(t) { const dt = Math.min(0.1, (t - last) / 1000); last = t; step(dt); draw(t); requestAnimationFrame(frame); }
 requestAnimationFrame(frame);
-window.__antfarm = { announce, world, setWeather: (w) => { world.weather = w; for (const k in wB) wB[k].classList.toggle("on", k === w); changed(); }, setMinute: (m) => { world.minute = m; changed(); } };
-document.fonts.ready.then(() => { window.__ready = true; });
 </script>
 </body>
 </html>

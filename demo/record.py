@@ -232,32 +232,10 @@ async def watch_take(page):
     await asyncio.sleep(1.0)
 
 
-async def antfarm_take(page):
-    """The 2D ant farm: 160 villagers waking, then four town-crier events (Fire, Wolves, Festival, Dragon)
-    with a live overlay showing SparkScore's Glitter throughput."""
-    await page.add_script_tag(path=os.path.join(HERE, "take_overlay.js"))
-    cap = lambda kicker, text: page.evaluate(f"window.__ov.caption({json.dumps(kicker)}, {json.dumps(text)})")
-    await asyncio.sleep(2.5)
-    await cap("The Ant Farm", "160 villagers — every move is a live calibrated decision on one DGX Spark")
-    await asyncio.sleep(5.5)
-    await page.evaluate("window.__antfarm.announce('Fire at the mill! Bring buckets!', 'mill')")
-    await cap("Town crier: Fire!", "Every villager decides in real time: help, watch, flee, or keep working")
-    await asyncio.sleep(6.5)
-    await page.evaluate("window.__antfarm.announce('Wolves have been seen at the farm!', 'farm')")
-    await cap("Wolves at the farm", "Traits, hunger, energy and distance all shift each villager's probabilities")
-    await asyncio.sleep(6.0)
-    await page.evaluate("window.__antfarm.announce('The harvest festival begins in the square: music, dancing and free cider!', 'square')")
-    await cap("Harvest festival", "No scripts, no hardcoded behavior trees — calibrated probabilities, sampled live")
-    await asyncio.sleep(6.0)
-    await page.evaluate("window.__ov.hide()")
-    await asyncio.sleep(1.0)
-
-
 # name -> (page, take, ready condition, browser channel)
 TAKES = {
     "firehose": ("firehose.html", firehose_take, "typeof all !== 'undefined' && all.length > 0", None),
     "watch": ("watch.html", watch_take, "document.getElementById('video').readyState >= 1", "chrome"),
-    "antfarm": ("antfarm.html", antfarm_take, "window.__ready === true", None),
     "hn": ("hn.html?demo=1", None, "window.__ready === true", None),
     "village": ("village.html?demo=1", None, "window.__ready === true", "chrome"),
     "village-charter": ("village.html?demo=law&skip=1", None, "window.__ready === true", "chrome"),
