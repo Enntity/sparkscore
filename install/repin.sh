@@ -6,8 +6,7 @@
 #
 # REPOSITORY defaults to https://github.com/Enntity/glitter.git and BRANCH to main.
 # The script fetches the commit, records its tree, checks that the commit is on
-# BRANCH and carries the SparkScore Sparkle + native HTTP server, and prints what
-# to rebuild and rerun.
+# BRANCH and provides the Glitter core SDK, and prints what to rebuild and rerun.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 commit=${1:?usage: install/repin.sh COMMIT [REPOSITORY] [BRANCH]}
@@ -20,8 +19,8 @@ GIT_LFS_SKIP_SMUDGE=1 git -C "$work" fetch -q --filter=blob:none "$repo" "+refs/
 full=$(git -C "$work" rev-parse --verify "$commit^{commit}")
 tree=$(git -C "$work" rev-parse "$full^{tree}")
 git -C "$work" merge-base --is-ancestor "$full" refs/pin/branch || { echo "$full is not on $repo $branch" >&2; exit 1; }
-for path in sparkles/sparkscore/sparkscore.cpp sparkles/sparkscore/server.cpp tools/pack_sparkscore.py; do
-  git -C "$work" cat-file -e "$full:$path" 2>/dev/null || { echo "$full has no $path: not a SparkScore-capable Glitter" >&2; exit 1; }
+for path in CMakeLists.txt cmake/GlitterConfig.cmake.in include/glitter/sparkle.hpp src/sparkle.cpp; do
+  git -C "$work" cat-file -e "$full:$path" 2>/dev/null || { echo "$full has no $path: not a Glitter core SDK commit" >&2; exit 1; }
 done
 python3 - "$here/glitter-source.json" "$repo" "$branch" "$full" "$tree" <<'EOF'
 import json, sys

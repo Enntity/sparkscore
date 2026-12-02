@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Build the SparkScore image: Glitter at the pinned commit (glitter-source.json)
-# plus the install entrypoint and tools. The tag is derived from the git trees
-# of install/ and tools/, so the same checkout always builds the same tag.
+# Build the SparkScore image: Glitter core at the pinned commit (glitter-source.json)
+# plus the out-of-tree SparkScore Sparkle (sparkle/), install entrypoint, and tools.
+# The tag is derived from the git trees of install/, sparkle/, and tools/, so the
+# same checkout always builds the same tag.
 # Never starts a server or downloads a model.
 #
 #   install/build.sh         build the image, then print its tag
@@ -10,12 +11,12 @@
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 product=$(cd "$here/.." && pwd)
-tree=$( { git -C "$product" rev-parse HEAD:install; git -C "$product" rev-parse HEAD:tools; } | sha1sum | cut -c1-12)
+tree=$( { git -C "$product" rev-parse HEAD:install; git -C "$product" rev-parse HEAD:sparkle; git -C "$product" rev-parse HEAD:tools; } | sha1sum | cut -c1-12)
 image=${SPARKSCORE_IMAGE_REPO:-ghcr.io/enntity/sparkscore}:$tree
 [[ ${1:-} == --tag ]] && { echo "$image"; exit 0; }
 [[ $# == 0 ]] || { echo 'usage: install/build.sh [--tag]' >&2; exit 2; }
-[[ -z $(git -C "$product" status --porcelain --untracked-files=all -- install tools) ]] || {
-  echo 'install/ or tools/ has local changes; commit them first (the image tag is their git trees)' >&2; exit 2; }
+[[ -z $(git -C "$product" status --porcelain --untracked-files=all -- install sparkle tools) ]] || {
+  echo 'install/, sparkle/, or tools/ has local changes; commit them first (the image tag is their git trees)' >&2; exit 2; }
 read -r repo commit pin_tree < <(python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); print(m["repository"], m["commit"], m["tree"])' "$here/glitter-source.json")
 [[ $commit =~ ^[0-9a-f]{40}$ && $pin_tree =~ ^[0-9a-f]{40}$ ]] || { echo "install/glitter-source.json: bad pin" >&2; exit 2; }
 
@@ -28,7 +29,7 @@ GIT_LFS_SKIP_SMUDGE=1 git -C "$context/engine" fetch -q --depth 1 "$repo" "$comm
 GIT_LFS_SKIP_SMUDGE=1 git -C "$context/engine" -c advice.detachedHead=false checkout -q --detach FETCH_HEAD
 [[ $(git -C "$context/engine" rev-parse 'HEAD^{tree}') == "$pin_tree" ]] || {
   echo "fetched engine is not the pinned Glitter tree $pin_tree" >&2; exit 1; }
-git -C "$product" archive HEAD install tools LICENSE NOTICE | tar -x -C "$context"
+git -C "$product" archive HEAD install sparkle tools LICENSE NOTICE | tar -x -C "$context"
 cp "$here/dockerignore" "$context/.dockerignore"
 
 jobs=${GLITTER_BUILD_JOBS:-${ATLAS_BUILD_JOBS:-$(awk -v cores="$(nproc 2>/dev/null || echo 4)" \

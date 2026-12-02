@@ -320,17 +320,22 @@ The details, cost model and roofline are in [docs/ENGINE.md](docs/ENGINE.md).
 
 ## The engine
 
-SparkScore builds [Glitter](https://github.com/Enntity/glitter) from the commit
-and tree hash pinned in [install/glitter-source.json](install/glitter-source.json)
-(`install/repin.sh` moves the pin). Glitter's `sparkles/sparkscore` plugin
-incorporates and extends SM121 GDN, paged-attention, and W4A8/FP8 kernel designs
-from [Atlas](https://github.com/Atlas-Inf/atlas).
+SparkScore ships its model plugin (`sparkle/libglitter_sparkle_sparkscore.so`)
+as an out-of-tree [Glitter](https://github.com/Enntity/glitter) Sparkle built
+against the Glitter core SDK pinned in
+[install/glitter-source.json](install/glitter-source.json) (`install/repin.sh`
+moves the pin). The SparkScore Sparkle implements clean-room Apache-2.0 SM121
+CUDA kernels inspired by GDN, paged-attention, and W4A8/FP8 ideas from
+[Atlas](https://github.com/Atlas-Inf/atlas) alongside Blackwell `cuBLASLt`
+NVFP4 All4 projections, slotless branching, UMA+NVMe FP8 pack storage, and a
+native 27-layer ViT encoder.
 
 ## Repository
 
 | Path | Contents |
 |---|---|
-| `start.sh`, `install/` | Install, Glitter Docker build, weight fetch/conversion, entrypoint and smoke test. |
+| `sparkle/` | Out-of-tree Glitter Sparkle (`libglitter_sparkle_sparkscore.so`): SM121 CUDA kernels, ViT encoder, FP8 pack store, native HTTP server, and `.glit` packer. |
+| `start.sh`, `install/` | Install, Glitter core + Sparkle Docker build, weight fetch/conversion, entrypoint and smoke test. |
 | `tools/sparkscore/` | Reference Python harness, prompt templates, answer math, calibration and benchmark runners. |
 | `tools/nvfp4_convert.py` | A bit-exact reproduction of ModelOpt's NVFP4/FP8 weight quantization. |
 | `demo/` | The live demo and its recorder. |

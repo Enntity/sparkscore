@@ -7,18 +7,22 @@ that handles HTTP/1.1, BPE tokenization, `d3-ultra` prompt rendering, knowledge
 & image pack storage, 27-layer ViT vision encoding, and single-pass scoring with
 zero Python proxy overhead.
 
-Glitter's SparkScore Sparkle (`sparkles/sparkscore/`) builds on SM121 Gated
-DeltaNet (`gdn_chunk_tc.cu`), TMA-backed paged 128-row GQA attention
-(`prefill_paged_rows128.cu`), and W4A8/FP8 prefill kernel ideas from
-[Atlas](https://github.com/Atlas-Inf/atlas), adding Blackwell `cuBLASLt` NVFP4
-All4 projections, 100%-coalesced warp-row swizzled NVFP4 quantizers, slotless
-branching without tail replay, UMA+NVMe FP8 pack storage, a native ViT tower,
-and an adaptive multi-request coalescing scheduler.
+SparkScore's out-of-tree Glitter Sparkle (`sparkle/`) builds against the
+model-agnostic [Glitter](https://github.com/Enntity/glitter) core SDK
+(`find_package(Glitter REQUIRED)`). It implements clean-room Apache-2.0 SM121
+Gated DeltaNet (`gdn_chunk_tc.cu`), TMA-backed paged 128-row GQA attention
+(`prefill_paged_rows128.cu`), and W4A8/FP8 prefill kernels alongside Blackwell
+`cuBLASLt` NVFP4 All4 projections, 100%-coalesced warp-row swizzled NVFP4
+quantizers, slotless branching without tail replay, UMA+NVMe FP8 pack storage,
+a native ViT tower, and an adaptive multi-request coalescing scheduler.
 
 ## Where the code is
 
-- **Pin:** `install/glitter-source.json` pins `Enntity/glitter` by exact commit
-  and git tree hash (`install/build.sh` verifies `HEAD^{tree}` before building).
+- **SparkScore Sparkle:** `sparkle/` in this repository (`sparkle/CMakeLists.txt`
+  links `Glitter::runtime` and installs `libglitter_sparkle_sparkscore.so`).
+- **Glitter Core Pin:** `install/glitter-source.json` pins public
+  `Enntity/glitter` by exact commit and git tree hash (`install/build.sh`
+  verifies `HEAD^{tree}` before building).
 - **Target:** `gb10 / sm_121a / qwen3.8-27b / nvfp4`. d3-ultra is a Qwen3.8-27B
   hybrid (64 layers: 48 Gated DeltaNet + 16 full attention, hidden size 5120)
   with a 27-layer Qwen3.5/3.8 ViT vision tower (`hidden_size=1152`, 16 heads,
