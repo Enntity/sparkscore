@@ -253,25 +253,21 @@ def build_soundtrack(total_dur: float, cues: dict, music_path: pathlib.Path | No
     else:
         bed = _synth_fallback_bed(total_dur)
 
-    # Gentle opening fade-in (0.25s) and short tail safety fade (0.4s) so a natural track ending stays crisp
-    fi = min(n_samples, int(0.25 * SR))
-    fo = min(n_samples, int(0.40 * SR))
+    # Gentle opening fade-in (0.2s) and short tail safety fade (0.35s) so a natural track ending stays crisp
+    fi = min(n_samples, int(0.20 * SR))
+    fo = min(n_samples, int(0.35 * SR))
     bed[:fi] *= np.linspace(0.0, 1.0, fi, dtype=np.float32)[:, None]
     bed[-fo:] *= np.linspace(1.0, 0.0, fo, dtype=np.float32)[:, None]
 
-    # Subtle transition SFX aligned to the edit's exact timestamps
+    # Ultra-light crystalline card accents so the studio music mix stays clean and unmuddied
     sfx = np.zeros_like(bed)
-    _add_sfx(sfx, 0.05, _make_chime([293.66, 440.00, 587.33, 659.25], dur=2.0, gain=0.065))
-    for t_cut in cues.get("cuts", []):
-        _add_sfx(sfx, t_cut, _make_tick(gain=0.022))
+    _add_sfx(sfx, 0.04, _make_chime([293.66, 440.00, 587.33], dur=1.6, gain=0.026))
     for t_act in cues.get("acts", []):
-        _add_sfx(sfx, t_act, _make_chime([440.00, 587.33, 880.00], dur=1.4, gain=0.055))
-    for t_drop in cues.get("drops", []):
-        _add_sfx(sfx, max(0.0, t_drop - 0.85), _make_riser_impact(0.85, 1.15, gain=0.105))
+        _add_sfx(sfx, t_act, _make_chime([440.00, 587.33, 880.00], dur=1.1, gain=0.024))
     if "outro" in cues:
-        _add_sfx(sfx, cues["outro"], _make_chime([293.66, 349.23, 440.00, 587.33], dur=2.2, gain=0.055))
+        _add_sfx(sfx, cues["outro"], _make_chime([293.66, 440.00, 587.33], dur=1.6, gain=0.022))
 
-    mix = np.clip(bed * 0.92 + sfx, -0.98, 0.98)
+    mix = np.clip(bed * 0.96 + sfx, -0.98, 0.98)
     raw_mix = tmp / "soundtrack-raw.wav"
     pcm = (mix * 32767.0).astype(np.int16)
     with wave.open(str(raw_mix), "wb") as w:
@@ -356,32 +352,32 @@ def main():
         d_typing = probe(OUT / "typing.mp4")
         d_guard = probe(OUT / "guard.mp4")
 
-        # Beat-locked 107.0 s 3D-only timeline (drops into full groove at ~7.8 s, resolves cleanly on 106 s final hit)
-        # 1. Intro card (0.0 - 4.6 s)
-        add_card("intro", 4.6)
+        # Beat-locked 98.1 s 3D-only timeline synced to MiniMax-Music3 (16.1 s main drop, 75.0 s climax drop, 95.6 s final hit)
+        # 1. Intro card (0.0 - 4.5 s)
+        add_card("intro", 4.5)
 
-        # 2. Core single-pass decisions (4.6 - 44.6 s)
-        add_cut("inbox.mp4", 1.0, 7.4)
-        add_cut("guard.mp4", max(1.0, d_guard * 0.28), 7.8)
-        add_cut("typing.mp4", max(2.0, d_typing * 0.32), 7.6)
-        add_cut("claims.mp4", max(1.0, d_claims - 13.5), 8.2)
-        add_cut("packs.mp4", max(1.0, d_packs - 16.5), 9.0)
+        # 2. Core single-pass decisions (4.5 - 38.8 s; kick/bass drop hits right on 16.1 s!)
+        add_cut("inbox.mp4", 1.0, 5.8)
+        add_cut("guard.mp4", max(1.0, d_guard * 0.28), 5.8)
+        add_cut("typing.mp4", max(2.0, d_typing * 0.32), 6.8, is_drop=True)
+        add_cut("claims.mp4", max(1.0, d_claims - 13.5), 7.4)
+        add_cut("packs.mp4", max(1.0, d_packs - 16.5), 8.5)
 
-        # 3. Autonomous 3D Village & Live Feeds (44.6 - 74.0 s)
-        add_card("act-worlds", 2.4, is_act=True)
-        # 3D Village: "Fire at the mill! Bring buckets!" at 44 ms/decision (47.0 - 57.0 s)
-        add_cut("take-village.mp4", min(76.5, max(0.0, d_vil - 12.0)), 10.0)
-        # 3D Village + 10.5K Charter of Emberfall live rule edit (57.0 - 66.5 s)
-        add_cut("take-village-charter.mp4", min(122.0, max(0.0, d_vilc - 15.0)), 9.5, is_drop=True)
-        # Live 24-hour Hacker News at ~23 ms/judgement (66.5 - 74.0 s)
-        add_cut("take-hn.mp4", min(14.0, d_hn * 0.25), 7.5)
+        # 3. Autonomous 3D Village & Live Feeds (38.8 - 65.4 s)
+        add_card("act-worlds", 2.2, is_act=True)
+        # 3D Village: "Fire at the mill! Bring buckets!" at 44 ms/decision (41.0 - 49.8 s)
+        add_cut("take-village.mp4", min(76.5, max(0.0, d_vil - 12.0)), 8.8)
+        # 3D Village + 10.5K Charter of Emberfall live rule edit (49.8 - 58.6 s)
+        add_cut("take-village-charter.mp4", min(122.0, max(0.0, d_vilc - 15.0)), 8.8)
+        # Live 24-hour Hacker News at ~23 ms/judgement (58.6 - 65.4 s)
+        add_cut("take-hn.mp4", min(14.0, d_hn * 0.25), 6.8)
 
-        # 4. Native ViT Vision: Photo Firehose & Live Film (74.0 - 91.0 s)
-        add_card("act-vision", 2.4, is_act=True)
-        add_cut("take-firehose.mp4", max(20.0, d_fire * 0.42), 8.1)
-        add_cut("take-watch.mp4", max(18.0, d_watch * 0.62), 6.5)
+        # 4. Native ViT Vision: Photo Firehose & Live Film (65.4 - 82.6 s; soaring climax drop hits right on 75.0 s!)
+        add_card("act-vision", 2.2, is_act=True)
+        add_cut("take-firehose.mp4", max(20.0, d_fire * 0.42), 7.4)
+        add_cut("take-watch.mp4", max(18.0, d_watch * 0.62), 7.6, is_drop=True)
 
-        # 5. Quad-screen climax (91.0 - 101.0 s)
+        # 5. Quad-screen climax (82.6 - 92.6 s)
         quad_dur = 10.0
         cues["drops"].append(cursor)
         quad_mp4 = tmp / f"seg-{len(segs):02d}-quad.mp4"
@@ -399,8 +395,8 @@ def main():
         segs.append(quad_mp4)
         cursor += quad_dur
 
-        # 6. Outro Release Scorecard — lands right on the crisp 106 s final hit (101.0 - 107.0 s)
-        add_card("outro", 6.0, is_outro=True)
+        # 6. Outro Release Scorecard — final beat at 95.6 s + echoing stereo decay to 98.1 s (92.6 - 98.1 s)
+        add_card("outro", 5.5, is_outro=True)
 
         # Concat video stream
         lst = tmp / "concat.txt"
