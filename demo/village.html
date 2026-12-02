@@ -317,7 +317,7 @@ function stateText(roster, keys = KEYS) {
 }
 
 // ================================================================ the scoring loop
-let total = 0, busy = false, stamps = [], epoch = 0, focus = hero, closeUp = true;
+let total = 0, busy = false, stamps = [], epoch = 0, focus = hero, closeUp = true, villageUp = false;
 let msEach = 0, tally = {}, heard = 0, counting = false;
 let reads = 0, readingNow = false;                    // law-book reads so far; a pass that overlaps one is not a fair timing
 const msBy = { none: 0, law: 0 };                    // model time per decision without a law book, and with one

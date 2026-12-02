@@ -90,11 +90,11 @@ python3 $S/g4_speed.py results/2026-11-08-knowledge-packs/raw/pack-reference.jso
 python3 $S/g5_long.py                                                                                  # 3K and 12K handbooks
 ```
 
-Expected:
+Expected (Glitter W4A4 All4):
 - rules 35/35 and 128/128 on packs;
 - merged vs alone max |Δp| 0.000000;
-- p50 about 165 ms on the 1.2K pack, against about 533 ms in the state;
-- p50 about 155 ms at 3.3K and 191 ms at 12K pack tokens (`g5_long.py`).
+- p50 about **111 ms** on the 1.2K pack, against about **374 ms** in the state (Atlas: 165 / 533 ms);
+- p50 about **118 ms** at 3.3K and **151 ms** at 12K pack tokens against **4.02 s** in the state (`g5_long.py`; Atlas: 155 / 191 ms / 5.43 s).
 
 ## What can differ
 

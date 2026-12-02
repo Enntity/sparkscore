@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- SparkScore cards in the Enntity arcade style. Rendered by render_cards.py:
      ?card=social (1280 x 640) or ?card=banner (2172 x 724). Every figure on the
-     cards comes from results/2026-11-07-d3-ultra-w4a4/RESULT.md. -->
+     cards comes from results/2026-12-01-glitter-engine/RESULT.md. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -58,11 +58,11 @@
 <div class="brand" id="brand"></div>
 <div class="title-shadow" id="tshadow">SparkScore</div>
 <div class="title" id="title"><span class="a">Spark</span><span class="b">Score</span></div>
-<div class="sub" id="sub">d3-ultra 27B<i>·</i>NVFP4 W4A4<i>·</i>One DGX Spark</div>
+<div class="sub" id="sub">d3-ultra 27B<i>·</i>Glitter NVFP4<i>·</i>One DGX Spark</div>
 <div class="stats" id="stats">
   <div class="stat"><div class="k">JevBench public</div><div class="v">90.9<small>%</small></div><div class="n">231 items</div></div>
-  <div class="stat"><div class="k">p50 latency</div><div class="v">146<small>ms</small></div><div class="n">per question</div></div>
-  <div class="stat"><div class="k">vs d3's runtime</div><div class="v">4.3<small>×</small></div><div class="n">faster, same Spark</div></div>
+  <div class="stat"><div class="k">p50 latency</div><div class="v">107<small>ms</small></div><div class="n">per question</div></div>
+  <div class="stat"><div class="k">vs d3's runtime</div><div class="v">5.9<small>×</small></div><div class="n">faster, same Spark</div></div>
 </div>
 <div class="feats" id="feats">
   <div class="feat"><div class="ico">?</div><span>Typed questions in, <b>calibrated probabilities</b> out</span></div>
@@ -71,7 +71,7 @@
 </div>
 <svg id="viz"></svg>
 <div class="gh" id="gh"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg><span>github.com/Enntity/sparkscore</span></div>
-<div class="foot" id="foot">JevBench v1.6.1 public items · W4A4 default</div>
+<div class="foot" id="foot">JevBench v1.6.1 · Glitter W4A4 · 1.4 s boot</div>
 <script>
 const P = new URLSearchParams(location.search);
 const CARD = P.get("card") || "social";

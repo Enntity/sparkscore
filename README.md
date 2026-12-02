@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<p align="center"><img src="docs/assets/banner.png" alt="SparkScore: typed decisions from d3-ultra 27B on one DGX Spark. JevBench public 90.9%, p50 146 ms, 4.3× faster than d3's own runtime on the same Spark." width="100%"></p>
+<p align="center"><img src="docs/assets/banner.png" alt="SparkScore: typed decisions from d3-ultra 27B on one DGX Spark with Glitter. JevBench public 90.9%, p50 107 ms, 5.9× faster than d3's own runtime on the same Spark, 1.4 s boot." width="100%"></p>
 
 # SparkScore
 
@@ -18,7 +18,7 @@ shape of TypeSafe's Jev decision API, and it accepts the model name
 `jev-latest`, so a Jev client needs only a new base URL. It runs on your own hardware, so the data you score stays
 on the box.
 
-<p align="center"><img src="docs/assets/demo-inbox.gif" alt="Support tickets routed live: team, urgency, refund under the policy and needs-a-human, about 240 ms per ticket on one DGX Spark" width="80%"></p>
+<p align="center"><img src="docs/assets/demo-inbox.gif" alt="Support tickets routed live on Glitter: team, urgency, refund under the policy and needs-a-human, ~160 ms per ticket on one DGX Spark" width="80%"></p>
 
 ## Results on one DGX Spark
 
@@ -50,6 +50,8 @@ endpoint:
   question about the same file takes **384 ms**.
 - **Engine.** One score pass over 288 rows (the JevBench median) takes **104 ms**
   (vs 139 ms on Atlas), and 4,128 rows take **1,145 ms** (vs 1,579 ms on Atlas).
+
+<p align="center"><img src="docs/assets/chart-benchmark.png" alt="SparkScore Glitter benchmark results on one NVIDIA DGX Spark: 107 ms p50 JevBench (5.9× faster than BF16), 1.4 s cold start, and score-pass scaling from 96 to 4,128 rows" width="100%"></p>
 
 Every number has receipts:
 [results/2026-12-01-glitter-engine](results/2026-12-01-glitter-engine/RESULT.md)
@@ -151,12 +153,15 @@ The demo has five scenes:
 
 All their data is fictional, and all timings are live.
 
-The same `serve.py` also serves [demo/hn.html](demo/hn.html): the last 24 hours of Hacker News
-(live titles and domains from HN's public search API, news.ycombinator.com), read by four typed
-judgements per post, plus your own yes/no question of every post and a reading profile as a
-knowledge pack. Open http://127.0.0.1:8780/hn.html.
+The same `serve.py` also serves:
+- [demo/hn.html](demo/hn.html): the last 24 hours of Hacker News (live titles and domains from HN's public
+  search API), read by four typed judgements per post (~20 ms/judgement, ~49 judgements/s on Glitter), plus
+  your own yes/no question of every post and a reading profile as a knowledge pack;
+- [demo/antfarm.html](demo/antfarm.html) and [demo/village.html](demo/village.html): 160–300 autonomous
+  villagers in 2D and 3D whose every move is a live SparkScore decision (~44 ms/decision plain, ~57 ms with
+  the 10.5K-token village charter held as a knowledge pack).
 
-<p align="center"><img src="docs/assets/demo-claims.gif" alt="Insurance claim files scored at full speed: twelve typed decisions per file in one engine pass, about half a second per file" width="80%"></p>
+<p align="center"><img src="docs/assets/demo-claims.gif" alt="Insurance claim files scored live on Glitter: twelve typed decisions per file in one engine pass, ~380 ms per file" width="80%"></p>
 
 ## Knowledge packs
 
@@ -226,26 +231,29 @@ STORE_GB=20 STORE_DIR=~/sparkscore-store STORE_DISK_GB=300 ./start.sh
 That keeps 20 GiB in device memory (about 400 photos at 640x480) and 300 GiB on NVMe behind it. Packs on NVMe are
 read ahead of their passes.
 
-| One DGX Spark, 120 COCO photos (~640x480), one question each, 16 in flight | photos/s |
-|---|---:|
-| First question (every photo encoded) | 5.3–5.6 |
-| A new question, photos in device memory | 33–36 |
-| A new question, every photo on NVMe (read ahead) | 31.5–34 |
-| Video, ten questions a frame (`"remember": false`: frames are read, not kept) | 3.0–3.7 frames/s |
+| One DGX Spark, 120–250 COCO photos (~640x480), 1q each, 16 in flight | **Glitter** | Atlas (previous) |
+|---|---:|---:|
+| First question (every photo encoded + saved to store) | **7.0–7.7 photos/s** | 5.3–6.0 photos/s |
+| A new question, photos in device memory (UMA RAM) | **58–60 photos/s** | 33–37 photos/s |
+| A new question, photos spilled to NVMe (cold-SSD read-ahead) | **52.4 photos/s** | 31.5–34 photos/s |
+| Video, ten questions a frame (`"remember": false`, Tears of Steel) | **4.6 frames/s** (218 ms lag) | 3.0–3.7 frames/s (~600 ms lag) |
 
-Answers are bit-identical whether a photo's encoding comes from memory or from disk. Receipts are in
+Answers are bit-identical (`max |Δp| = 0.000000`) whether a photo's encoding comes from memory or from NVMe.
+Receipts are in [results/2026-12-01-glitter-engine](results/2026-12-01-glitter-engine/RESULT.md) and
 [results/2026-11-18-image-scoring](results/2026-11-18-image-scoring/README.md).
 
+<p align="center"><img src="docs/assets/chart-demos.png" alt="Live realtime demo latency and throughput comparing Atlas vs Glitter across inbox, guardrail, typing, claims, knowledge packs, Hacker News, 3D village, camera, photos, firehose, and Tears of Steel video" width="100%"></p>
+
 Four image demos ([demo/IMAGES.md](demo/IMAGES.md)):
-- a camera programmed by a sentence;
-- a photo library sorted by a question;
-- a photo firehose: photos stream in at full speed and hundreds re-sort live by new questions, the top
-  matches shown large;
-- a film read live, ten questions a frame (emotion, action, setting, tension and five flags).
+- a camera programmed by a sentence (6.4 fps, 154 ms lag, 4 questions/frame);
+- a photo library sorted by a question (120 COCO photos in ~16 s fresh);
+- a photo firehose: photos stream in at full speed and 125–250 re-sort live in 2.1–4.3 s (58+ photos/s),
+  the top matches shown large;
+- a film read live, ten questions a frame (emotion, action, setting, tension and five flags at 4.6 fps).
 
-<p align="center"><img src="docs/assets/demo-firehose.gif" alt="Photo firehose: 125 photos in, then a new question re-sorts them from memory in 4.4 s, the top 9 food photos shown large at 96-97%" width="80%"></p>
+<p align="center"><img src="docs/assets/demo-firehose.gif" alt="Photo firehose on Glitter: 125 photos in, then a new question re-sorts them from memory in 2.1 s (58+ photos/s), the top 9 matches shown large" width="80%"></p>
 
-<p align="center"><img src="docs/assets/demo-watch.gif" alt="A film read live on one DGX Spark: emotion and action distributions, setting, tension and flags at about 3 frames a second" width="80%"></p>
+<p align="center"><img src="docs/assets/demo-watch.gif" alt="A film read live on one DGX Spark with Glitter: emotion and action distributions, setting, tension and flags at 4.6 frames a second (218 ms answer lag)" width="80%"></p>
 
 Details:
 - **API:** `images` and `remember` are in [docs/API.md](docs/API.md#images).

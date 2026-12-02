@@ -47,7 +47,7 @@ TypeSafe's hosted service. The differences that the code documents:
 | `GET /v1/knowledge` | bearer key, if set | The named knowledge documents. |
 | `PUT /v1/knowledge/NAME` | bearer key, if set | Register (or replace) a named document: `{"text": "..."}`. Its pack is built before the answer. |
 | `DELETE /v1/knowledge/NAME` | bearer key, if set | Forget a named document. |
-| `GET /health` | none | `{"status": "ok"}` once the harness is up. `./start.sh` starts the harness only after Atlas is healthy. |
+| `GET /health` | none | `{"status": "ok"}` once Glitter is listening (~1.4 s warm boot). |
 
 Any other path is 404 with `{"detail": "Not Found"}`.
 
@@ -55,9 +55,9 @@ Any other path is 404 with `{"detail": "Not Found"}`.
 
 ```json
 {"models": [
-  {"name": "sparkscore-d3", "description": "SparkScore: local:model with prompt template d3-ultra on the Atlas score backend", "release_date": "2026-11-05"},
-  {"name": "sparkscore-latest", "description": "…", "release_date": "2026-11-05"},
-  {"name": "jev-latest", "description": "…", "release_date": "2026-11-05"}
+  {"name": "sparkscore-d3", "description": "SparkScore: local:model with prompt template d3-ultra on the Glitter SM121 backend", "release_date": "2026-12-01"},
+  {"name": "sparkscore-latest", "description": "…", "release_date": "2026-12-01"},
+  {"name": "jev-latest", "description": "…", "release_date": "2026-12-01"}
 ]}
 ```
 
@@ -128,41 +128,40 @@ The criteria for each type:
 
 Some questions are answered without the model. A `choice` with one option or
 a `score` with one level gets probability 1 for that option, as TypeSafe
-does. If no question in a request needs the model, Atlas is not called.
+does. If no question in a request needs the model, the GPU engine is not called.
 
 ### Knowledge
 
 `knowledge` puts text after d3-ultra's system prompt, ahead of the state, and the answers follow it. Typical
 uses are routing rules, policies and catalogs that every request on a domain shares.
 
-On an Atlas started with `--score-packs N`, the knowledge is a **pack**:
-- Atlas encodes it once and keeps its attention keys and values and its recurrent state.
-- Later requests on the same text read that state instead of recomputing it.
+With Glitter's FP8 pack store enabled (default `--packs 8`, or byte-budgeted via `--store-gb` / `--store-dir`):
+- Glitter encodes it once and keeps its FP8 attention keys/values and GDN recurrent state in UMA pinned host
+  memory (with optional async NVMe spillover and read-ahead).
+- Later requests on the same text read that state in place instead of recomputing it.
 - The pack is one bidirectional block that never reads the state, so it is the same for every request.
-- Atlas holds up to N packs and evicts the least recently used first. The harness re-sends an evicted
-  pack's tokens by itself.
+- Packs are evicted least recently used first (to NVMe if configured, else freed into the slab recycle pool).
 
 **Granularity:**
 - **Per request.** Each request names its own knowledge, or none. Requests on different packs share the
   engine's passes and score exactly as they would alone.
 - **One pack per request.** To combine documents, register them as one document. Text specific to one
   request belongs in the state.
-- **A pack is its exact text.** Any edit makes a new pack. The first request on it pays for the encode (5.7 s
-  for 12K tokens on one DGX Spark), and every later request reads it. Trailing whitespace is dropped, as d3's
-  chat template drops it.
-- **Capacity.** Each held pack keeps one of the engine's 32 sequence slots, so the default of 8 packs leaves 24
-  for concurrent requests.
+- **A pack is its exact text.** Any edit makes a new pack. The first request on it pays for the encode
+  (~4.1 s for 12K tokens on one DGX Spark), and every later request reads it. Trailing whitespace is dropped,
+  as d3's chat template drops it.
+- **Capacity.** Packs live in UMA pinned memory and do not consume finite sequence slots.
 
-On an Atlas without packs, the knowledge is part of the state block, which gives the same answers more
-slowly.
+When packs are disabled (`PACKS=0`), the knowledge is part of the state block, which gives the same answers
+more slowly.
 
-| One DGX Spark, W4A4, 40 tickets × 3 questions | p50 |
+| One DGX Spark, Glitter W4A4, 40 tickets × 3 questions | p50 |
 |---|---:|
-| No knowledge | 167 ms |
-| 1.2K-token handbook in the state | 533 ms |
-| The same handbook as `knowledge` (pack) | 165 ms |
-| 12K-token handbook in the state | 5.43 s |
-| The same handbook as `knowledge` (pack) | 191 ms |
+| No knowledge | **109 ms** |
+| 1.2K-token handbook in the state | **374 ms** |
+| The same handbook as `knowledge` (pack) | **111 ms** |
+| 12K-token handbook in the state | **4.02 s** |
+| The same handbook as `knowledge` (pack) | **151 ms** |
 
 Knowledge that contains one of the tokenizer's special tokens (`<|im_end|>` and the like) is refused
 with 422.
@@ -422,17 +421,14 @@ refused with the 400 `max_tokens_exceeded` above, never truncated.
 
 ### Engine limits
 
-Atlas adds limits of its own (`/v1/score` at the commit pinned in
-`install/atlas-source.json`):
+Glitter adds limits of its own (`install/glitter-source.json`):
 
-- **Questions:** at most 256 that need the model per request. With
-  `--permutation-average on`, each choice counts twice. The harness does not
-  check this limit: a request over it fails in Atlas and comes back as 502.
-- **Pass size:** one pass reads about 38K rows under the shipped
-  `--max-prefill-tokens 49152` (`results/2026-11-07-d3-ultra-w4a4`) and at
-  most 32 sequences (`--max-batch-size 32`). A request with more questions
-  than one pass holds runs as several passes, each over the state and a
-  subset of the questions. Each such pass reads the state again.
-- **No truncation:** a state that does not fit one pass with a question is
-  not split. With the shipped settings, the 32,768-token limit per question
-  keeps every accepted question inside one pass.
+- **Questions:** at most 256 that need the model per request (validated with 422).
+  With `--permutation-average`, each choice counts as two branches.
+- **Pass size:** one score pass holds up to 16,384 tokens (`--max-tokens`) and
+  128 branches (`--max-branches`). Requests exceeding a single pass are split
+  automatically across passes while reusing the prefix pack once rather than
+  recomputing the state per chunk.
+- **No truncation:** a state that does not fit the context limits (32,768 tokens
+  per question, 65,536 tokens per request) is refused with 400 `max_tokens_exceeded`,
+  never truncated.

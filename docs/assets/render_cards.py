@@ -12,6 +12,7 @@ import asyncio
 import os
 import pathlib
 import subprocess
+import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 CARDS = {"banner": (2172, 724), "social": (1280, 640)}
@@ -39,7 +40,7 @@ def main():
     asyncio.run(render())
     png, jpg = HERE / "social-preview.png", HERE / "social-preview.jpg"
     # A JPEG under 1 MB for sites that limit upload size; same pixels.
-    subprocess.run(["python3", "-c", "import sys;from PIL import Image;Image.open(sys.argv[1]).convert('RGB').save(sys.argv[2],quality=92)",
+    subprocess.run([sys.executable, "-c", "import sys;from PIL import Image;Image.open(sys.argv[1]).convert('RGB').save(sys.argv[2],quality=92)",
                     str(png), str(jpg)], check=True)
     print(jpg, os.path.getsize(jpg), "bytes")
 

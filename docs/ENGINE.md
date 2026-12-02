@@ -107,9 +107,12 @@ prefixes, 4 branches × 40 tokens = 460 rows/request):
 - **FP8 Pack Store (`pack_store.cpp`, `kernels_pack.cu`):** Stores compressed
   FP8 E4M3 GDN states (`[48, 48, 128, 128]`), BF16 3-tap conv histories, and
   FP8 E4M3 KV caches in 4096B-aligned UMA pinned host memory (`cudaHostAllocMapped`,
-  directly GPU-readable on GB10 without staging copies). Evicted packs spill
-  asynchronously to NVMe (`--store-dir`, `--store-disk-gb`) and reload in
-  parallel across threads on demand (~21 ms overhead for a 50 MiB image pack).
+  directly GPU-readable on GB10 without staging copies), recycled via an RAII
+  `PackSlabPool` to eliminate `cudaHostAlloc`/`cudaFreeHost` page-pinning stalls.
+  Evicted packs spill asynchronously to NVMe (`--store-dir`, `--store-disk-gb`)
+  and reload concurrently on HTTP worker threads (`POSIX_FADV_DONTNEED`),
+  overlapping NVMe reads with active GPU passes (**58–60 photos/s** RAM re-sort,
+  **52.4 photos/s** true cold-SSD NVMe re-sort, `max |Δp| = 0.000000`).
 - **Knowledge packs (`results/2026-12-01-glitter-engine`):**
   - 1,179 pack tokens: **110.5 ms** p50 (vs 374.2 ms in-state, 164.9 ms on Atlas),
     35/35 rules, 118/120 vs BF16, **mean KL `0.0079`** (vs `0.0151` on Atlas).
@@ -140,6 +143,10 @@ prefixes, 4 branches × 40 tokens = 460 rows/request):
 | Vision 1024×576 (1q / 5q) | 329 / 434 ms | **281.7 / 320.0 ms** | **1.17× / 1.36×** |
 | Vision 1600×900 (1q / 5q) | 773 / 899 ms | **698.4 / 773.4 ms** | **1.11× / 1.16×** |
 | Vision held pack (any res, 1q) | ~100 ms | **74.5–78.5 ms** | **~1.3×** |
+| Photo firehose fresh (125 COCO, 16 inflight) | 5.3–6.0 img/s | **7.0–7.7 img/s** | **~1.3×** |
+| Photo firehose RAM re-sort (125–250 COCO) | 33–37 img/s | **58–60 img/s** | **1.68×** |
+| Photo firehose cold-SSD NVMe re-sort (125 COCO) | 31.5–34 img/s | **52.4 img/s** | **1.60×** |
+| Video (`watch.html`, 640×267, 10q/frame) | 3.0–3.7 fps (~600 ms) | **4.6 fps (218 ms lag)** | **1.38× (2.7× lag)** |
 
 ## Accuracy vs d3-ultra BF16 runtime
 

@@ -110,7 +110,7 @@ async function scoreLoop() {
     const live = watchers.filter(w => w.text);
     const questions = Object.fromEntries(live.map((w, i) => [`w${i}`, { type: "noul", instructions: w.text }]));
     try {
-      const { answers, backendMs } = await Vision.ask({ state: "", images: [frameURL()], questions });
+      const { answers, backendMs } = await Vision.ask({ state: "", images: [frameURL()], questions, remember: false });
       live.forEach((w, i) => { w.hist.push(answers[`w${i}`].noul); if (w.hist.length > HISTORY) w.hist.shift(); });
       rate.tick(backendMs);
       document.getElementById("status").textContent = "live";
@@ -159,8 +159,8 @@ document.getElementById("file").addEventListener("change", e => {
 });
 
 Vision.fitStage();
-// Two frames in flight: while one is scored the next is already queued, and the engine can merge them.
-const IN_FLIGHT = Number(new URLSearchParams(location.search).get("inflight") || 2);
+// One frame in flight keeps answer lag ~155 ms while saturating ~6.4 fps on Glitter (?inflight=2 to pipeline).
+const IN_FLIGHT = Number(new URLSearchParams(location.search).get("inflight") || 1);
 setSource(new URLSearchParams(location.search).get("source") || "camera").then(() => {
   for (let i = 0; i < IN_FLIGHT; i++) setTimeout(scoreLoop, i * 120);
   requestAnimationFrame(render);

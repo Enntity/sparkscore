@@ -894,26 +894,26 @@ async function scenePacks() {
   await sleep(50); race.classList.add("on");
   caption(`<b>${Math.round(inReq.server / p50)}× faster</b> per ticket, with the same house rules followed`, `12K-token handbook · p50 ${ms0(p50)} ms on a pack vs ${ms0(inReq.server)} ms in the request`, 0);
   await sleep(6400);
-  caption("<b>Knowledge packs</b>: your rulebook, read once", "knowledge_name in /v1/systemone · Atlas --score-packs", 0);
+  caption("<b>Knowledge packs</b>: your rulebook, read once", "knowledge_name in /v1/systemone · Glitter pack store", 0);
   await sleep(3600);
   done();
 }
 
 // ================================================================= titles
 const CARDS = {
-  intro: { kicker: "Live demo", h1: "SparkScore", h2: "Typed decisions in <b>~150 ms</b> on one DGX Spark",
-    facts: ["state in → calibrated probabilities out", "nothing is generated", "one forward pass"],
-    foot: "~150 ms: JevBench public p50 (146 ms). The demos use longer prompts and show their own live timings." },
+  intro: { kicker: "Live demo", h1: "SparkScore", h2: "Typed decisions in <b>~100 ms</b> on one DGX Spark",
+    facts: ["state in → calibrated probabilities out", "nothing is generated", "one forward pass · Glitter engine"],
+    foot: "~100 ms: JevBench public p50 (107 ms). The demos use longer prompts and show their own live timings." },
   s1: { kicker: "01", h1: "Inbox Firehose", h2: "Route, rank and flag every ticket", facts: ["choice · score · noul · noul", "one call per ticket"] },
   s2: { kicker: "02", h1: "Agent Guardrail", h2: "Check every tool call <b>before it runs</b>", facts: ["against a written policy", "inside the agent loop"] },
   s3: { kicker: "03", h1: "Live as you type", h2: "Decisions that keep up with the keyboard", facts: ["5 questions per update", "one request in flight"] },
   s4: { kicker: "04", h1: "Many questions, one pass", h2: "12 typed decisions per document", facts: ["one request per file", "one engine pass"] },
-  packs: { kicker: "Knowledge packs", h1: "Your rulebook, read once", h2: "12K-token handbook: <b>191 ms</b> a ticket, not 5.4 s",
-    facts: ["same answers as the handbook in the request", "PUT /v1/knowledge/NAME · knowledge_name", "Atlas --score-packs · one DGX Spark"],
-    foot: "Measured on one DGX Spark (results/2026-11-08-knowledge-packs). The scene's own timings are live." },
+  packs: { kicker: "Knowledge packs", h1: "Your rulebook, read once", h2: "12K-token handbook: <b>150 ms</b> a ticket, not 4.1 s",
+    facts: ["same answers as the handbook in the request", "PUT /v1/knowledge/NAME · knowledge_name", "Glitter FP8 pack store · one DGX Spark"],
+    foot: "Measured on one DGX Spark (results/2026-12-01-glitter-engine). The scene's own timings are live." },
   s5: { kicker: "05", h1: "Knowledge packs", h2: "A 12K-token handbook, <b>read once</b>", facts: ["register a document by name", "every request reads it in place", "same answers as in the request"] },
-  outro: { kicker: "SparkScore", h1: "System One, local", h2: "JevBench public <b>90.9%</b> at p50 <b>146 ms</b>",
-    facts: ["d3-ultra 27B (vllm-sr) · NVFP4 W4A4", "Atlas engine · one NVIDIA DGX Spark", "d3's BF16 runtime, same box: 91.3% at 633 ms", "runs locally: the data stays on the box"] },
+  outro: { kicker: "SparkScore", h1: "System One, local", h2: "JevBench public <b>90.9%</b> at p50 <b>107 ms</b>",
+    facts: ["d3-ultra 27B (vllm-sr) · NVFP4 W4A4", "Glitter engine · 1.4 s boot · one NVIDIA DGX Spark", "d3's BF16 runtime, same box: 91.3% at 633 ms", "runs locally: the data stays on the box"] },
 };
 async function sceneTitle() {
   const c = CARDS[P.get("card") || "intro"];

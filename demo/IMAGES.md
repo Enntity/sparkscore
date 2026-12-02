@@ -8,7 +8,9 @@ Four pages that score images with d3-ultra on one DGX Spark through SparkScore's
   live probability trace per question and flags a question while it is above 50%.
   - Sources: the camera (Chrome asks for permission; `localhost` counts as a secure origin), the
     sample photos, or a video file.
-  - `?source=photos` starts on the sample photos. `?inflight=N` sets the frames in flight (default 2).
+  - `?source=photos` starts on the sample photos. `?inflight=N` sets the frames in flight (default 1 on
+    Glitter: 6.4 fps at 154 ms answer lag; `?inflight=2` pipelines at 6.5 fps). Ephemeral frames send
+    `"remember": false` so they do not bloat the pack store.
 - `photos.html`: ask your photos. One yes/no question is asked of every photo in the library, 16
   requests in flight, which the engine merges into shared passes. The wall re-sorts itself by the
   answer as results arrive.
@@ -35,25 +37,23 @@ Four pages that score images with d3-ultra on one DGX Spark through SparkScore's
   request (`"remember": false`: a frame is read, not kept): emotion and action as distributions, the
   setting, how many people, how tense, and five yes/no flags. The dashboard follows the film: bars, a
   stacked emotion river over the last 30 s of film, a strip of moments (what changed, at film time), and
-  in the corner the frame the answers are about (they trail it by about half a second). Keys: `Space`
+  in the corner the frame the answers are about (they trail it by ~0.2 s on Glitter). Keys: `Space`
   play / pause, `←` `→` 10 s, `1`-`6` jump to a scene, `H` hides the key line. `?src=` another video,
-  `?inflight=` frames in flight (default 2). The film is Tears of Steel (Blender Foundation,
-  mango.blender.org, CC BY 3.0): `python3 demo/videos/fetch.py` downloads it and cuts it to its story.
-  `python3 demo/record.py --take watch` records the dashboard through the six scenes (in the installed
-  Chrome, which decodes H.264 in hardware and keeps the pace while recording).
+  `?inflight=` frames in flight (default 1 on Glitter: 4.6 fps at 218 ms lag). The film is Tears of Steel
+  (Blender Foundation, mango.blender.org, CC BY 3.0): `python3 demo/videos/fetch.py` downloads it and cuts
+  it to its story. `python3 demo/record.py --take watch` records the dashboard through the six scenes (in
+  the installed Chrome, which decodes H.264 in hardware and keeps the pace while recording).
 
 ## Run
 
-On the Spark, SparkScore with the photo library on: a 20 GiB pack store in device memory (about 400
-photos) and 300 GiB of NVMe behind it. `install/atlas-source.json` pins the Atlas build with images
-in `/v1/score` and the pack store; without a published image for that pin, `./start.sh` builds it
-from source (20-40 minutes the first time):
+On the Spark, SparkScore with the photo library on: a 20 GiB pack store in UMA pinned memory (about 400
+photos) and 300 GiB of NVMe behind it. `install/glitter-source.json` pins the Glitter build with native
+ViT vision, UMA+NVMe FP8 pack storage, and async NVMe read-ahead (~30 s from source, ~1.4 s warm boot):
 
     STORE_GB=20 STORE_DIR=~/sparkscore-store STORE_DISK_GB=300 ./start.sh
 
-Keep the default 8 packs held: each held pack takes one of the 32 sequences a pass can use, and with
-the store a photo comes back in about 5 ms anyway (PACKS=24 left 8 sequences a pass and re-sorted at
-28 photos/s instead of 35).
+Unlike Atlas, Glitter's pack store lives in UMA pinned host memory (directly GPU-readable on GB10) and does
+not consume finite sequence slots, while concurrent HTTP workers overlap NVMe reloads with active GPU passes.
 
 On the machine with the browser:
 
@@ -67,16 +67,19 @@ http://localhost:8780/firehose.html or http://localhost:8780/watch.html. A brows
 their calls over `localhost`, `s1.localhost` and `s2.localhost` (all loopback; `serve.py` answers
 them with CORS for loopback origins only).
 
-## Measured (2026-11-18, one DGX Spark)
+## Measured (2026-12-01, Glitter on one DGX Spark)
 
-- Camera, 640x360 frames, 4 questions: 4.3 frames/s and ~420 ms per answer with 2 frames in flight;
-  3.2 frames/s and ~250 ms with 1.
-- Photos: 120 COCO photos (~640x480), one question, in 20.1 s (6.0 photos/s).
-- Video dashboard, 640x267 frames, ten questions each: 3.0-3.7 frames/s with 2 in flight, each answer
-  ~0.6 s after its frame.
-- Firehose, fresh server: new photos stream in at ~5-6 photos/s (one every ~160 ms); re-sorting 125 or
-  250 photos by a new question at 33-37 photos/s, every photo answered from memory (500 fit the
-  20 GB pack store).
+- **Camera** (640×360 frames, 4 questions, `remember: false`): **6.44 frames/s** and **154 ms** lag with 1
+  frame in flight (**6.55 frames/s** with 2 in flight) — vs 3.2 / 4.3 frames/s on Atlas.
+- **Photos**: 120 COCO photos (~640×480), 1 question, 16 in flight: **15.5–17.0 s** (**7.0–7.7 photos/s**
+  saving packs; **7.95 photos/s** with `remember: false`) — vs 20.1 s (6.0 photos/s) on Atlas.
+- **Video dashboard (`watch.html`)**, 640×267 frames, 10 questions each: **4.58–4.62 frames/s**
+  (46 decisions/s) with **218 ms** answer lag at 1 in flight (431 ms at 2 in flight) — vs 3.0–3.7 frames/s
+  and ~600 ms lag on Atlas.
+- **Firehose**, fresh server: new photos stream in at **6.7–7.7 photos/s**; re-sorting 125 or 250 photos
+  from UMA RAM runs at **58–60 photos/s** (125 photos in **2.1 s**, 250 in **4.3 s** — vs 4.4 s / 33–37/s
+  on Atlas); re-sorting 125 photos spilled to cold NVMe SSD with async read-ahead runs at **52.4 photos/s**
+  (2.38 s — vs 31.5–34/s on Atlas), bit-identical (`max |Δp| = 0.000000`).
 
 ## Credits
 

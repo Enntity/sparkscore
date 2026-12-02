@@ -10,9 +10,12 @@ NVIDIA DGX Spark (GB10, SM121).
 ## Setup
 
 - **Engine:** `Enntity/glitter`, branch `feat/sparkscore-engine`, commit
-  `c804d59e0257c50c4c1535f75523a9c1bf53fca3` (tree
-  `29d8c29352a850bb831456d476ea6b06a6bb33d5`), pinned in
-  `install/glitter-source.json`.
+  `bac9fd06882325cbc177c79ca0687ce674d26418` (tree
+  `7fced4fb545e6af464ec10a4da8acf38cd444c4c`), pinned in
+  `install/glitter-source.json` (core accuracy/latency suites recorded on
+  `c804d59e`; `bac9fd06` adds thread-safe `dlopen` image decoder init,
+  pinned-slab recycling, and concurrent caller-thread NVMe read-ahead with
+  identical scoring math and kernels).
 - **Target:** `gb10 / sm_121a / qwen3.8-27b / nvfp4` (CUDA 13.0, C++20,
   `cuBLASLt` NVFP4 All4 + W4A8 fallback).
 - **Checkpoint:** `Enntity/d3-ultra-NVFP4` packed into a 256B-aligned `.glit`
@@ -119,3 +122,22 @@ median backend ms):
   scored in **98.1 ms** (`|Δp| = 0.000018`, `pack;desc=held`).
 - **Tokenizer parity:** 22/22 exact token-count match vs HuggingFace
   `AutoTokenizer` + `d3_ultra.Renderer` on `tests/fixtures/smoke.jsonl`.
+
+## Realtime demos & concurrent photo/video throughput (`bac9fd06`)
+
+Measured on `spark03` (`d3-ultra-all4-vis`, calibrated temperatures, `--packs 8 --store-gb 14` for RAM and `--store-gb 1 --store-dir ...` with `POSIX_FADV_DONTNEED` for true cold-SSD NVMe):
+
+| Demo / Workload | Atlas baseline | **Glitter W4A4 All4** | Speedup |
+|---|---:|---:|---:|
+| `inbox` (4q/ticket, ~602 tok) | 243.1 ms p50 | **158.3 ms p50** (25.0 dec/s) | **1.54×** |
+| `guard` (4q/check, ~673 tok) | 262.2 ms p50 | **175.2 ms p50** (22.6 dec/s) | **1.50×** |
+| `typing` (5q/update, ~550 tok) | 230.4 ms p50 | **153.1 ms p50** (32.4 dec/s) | **1.50×** |
+| `claims` 1q / 12q (~1,291 tok) | 213.6 / 522.4 ms | **151.3 / 381.4 ms** | **1.41× / 1.37×** |
+| `packs` 12K handbook in-req / pack | 5,533 / 174.4 ms | **4,091 / 149.8 ms** (32/32 rules) | **1.35× / 1.16×** |
+| `hn.html` 16 posts plain / profile pack | 34 / 33 ms/q | **20.3 / 20.6 ms/q** (~49/s) | **1.67× / 1.60×** |
+| `village.html` 16 agents plain / 10.5K charter | 65.5 / 78.5 ms/q | **43.6 / 56.7 ms/q** | **1.50× / 1.38×** |
+| `camera.html` 640×360, 4q (`inflight=1 / 2`) | 3.2 / 4.3 fps | **6.44 / 6.55 fps** (154 ms lag) | **2.01× / 1.52×** |
+| `watch.html` Tears of Steel 640×267, 10q/frame | 3.0–3.7 fps (~600 ms) | **4.58–4.62 fps** (**218 ms** lag) | **1.38×** |
+| `photos.html` 120 COCO fresh (`remember=true / false`) | 6.0 img/s (20.1 s) | **7.72 / 7.95 img/s** (15.1–16.2 s) | **1.3×** |
+| `firehose.html` 125–250 COCO RAM re-sort | 33–37 img/s (4.4 s) | **58.3–60.4 img/s** (**2.1 s** / 4.3 s) | **1.68×** |
+| `firehose.html` 125 COCO cold-SSD NVMe re-sort | 31.5–34 img/s | **52.4 img/s** (**2.38 s**, `max \|Δp\|=0.0`) | **1.60×** |

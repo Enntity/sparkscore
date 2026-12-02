@@ -1,0 +1,174 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- High-impact 1920x1080 title cards and quad-screen overlay for the
+     SparkScore Glitter release showcase video (demo/make_wow.py). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SparkScore · Glitter Showcase Cards</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Space+Grotesk:wght@600;700&display=block" rel="stylesheet">
+<style>
+  :root {
+    --bg: #050814;
+    --ink: #f4f7ff;
+    --dim: #9aa7d4;
+    --cyan: #3ee8ff;
+    --violet: #a77bff;
+    --pink: #ff5fd2;
+    --green: #3dffa8;
+    --amber: #ffc23d;
+    --head: "Space Grotesk", "Inter", sans-serif;
+    --body: "Inter", system-ui, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--bg); color: var(--ink); font-family: var(--body); -webkit-font-smoothing: antialiased; }
+  html.transparent, body.transparent { background: transparent !important; }
+  .stage {
+    width: 1920px; height: 1080px; position: relative;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+    background:
+      radial-gradient(1100px 620px at 22% 18%, rgba(62, 232, 255, 0.16), transparent 62%),
+      radial-gradient(1050px 640px at 78% 82%, rgba(167, 123, 255, 0.18), transparent 62%),
+      radial-gradient(700px 440px at 50% 50%, rgba(255, 95, 210, 0.08), transparent 65%),
+      var(--bg);
+  }
+  .grid {
+    position: absolute; inset: 0;
+    background-image:
+      linear-gradient(rgba(130, 156, 255, 0.065) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(130, 156, 255, 0.065) 1px, transparent 1px);
+    background-size: 64px 64px;
+    mask-image: radial-gradient(ellipse 75% 75% at 50% 50%, #000 30%, transparent 100%);
+  }
+  .inner { position: relative; z-index: 2; max-width: 1620px; padding: 0 60px; display: flex; flex-direction: column; align-items: center; }
+  .brand { display: flex; align-items: center; gap: 18px; margin-bottom: 28px; }
+  .brand svg { width: 64px; height: 64px; filter: drop-shadow(0 0 22px rgba(62, 232, 255, 0.5)); }
+  .brand span { font: 700 26px var(--mono); letter-spacing: 0.22em; text-transform: uppercase; color: var(--cyan); }
+  .kicker {
+    font: 700 22px var(--mono); letter-spacing: 0.22em; text-transform: uppercase; color: var(--cyan);
+    background: rgba(62, 232, 255, 0.1); border: 1px solid rgba(62, 232, 255, 0.35);
+    border-radius: 999px; padding: 10px 26px; margin-bottom: 30px;
+  }
+  h1 {
+    font: 700 118px var(--head); letter-spacing: -0.03em; line-height: 1.02;
+    background: linear-gradient(135deg, #ffffff 10%, #bfefff 55%, #b494ff 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  h1.med { font-size: 86px; }
+  .sub { font: 500 38px var(--head); color: var(--ink); margin-top: 24px; line-height: 1.25; }
+  .sub b { color: var(--cyan); font-weight: 700; }
+  .sub em { font-style: normal; color: var(--green); font-weight: 700; }
+  .desc { font: 400 26px var(--body); color: var(--dim); margin-top: 18px; max-width: 1200px; }
+
+  .pills { display: flex; flex-wrap: wrap; justify-content: center; gap: 20px; margin-top: 52px; }
+  .pill {
+    background: rgba(16, 22, 48, 0.85); border: 1px solid rgba(132, 156, 255, 0.28);
+    border-radius: 20px; padding: 22px 32px; min-width: 260px;
+    box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45);
+  }
+  .pill .v { font: 700 48px var(--head); line-height: 1.05; }
+  .pill .l { font: 600 16px var(--mono); text-transform: uppercase; letter-spacing: 0.1em; color: var(--dim); margin-top: 8px; }
+
+  .scoregrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; margin-top: 44px; width: 1460px; }
+  .sc {
+    background: rgba(16, 22, 48, 0.88); border: 1px solid rgba(132, 156, 255, 0.28);
+    border-radius: 22px; padding: 26px 30px; text-align: left;
+  }
+  .sc .k { font: 600 15px var(--mono); text-transform: uppercase; letter-spacing: 0.12em; color: var(--dim); }
+  .sc .v { font: 700 50px var(--head); margin-top: 8px; line-height: 1.05; }
+  .sc .s { font: 500 17px var(--mono); color: var(--dim); margin-top: 8px; }
+  .url { margin-top: 44px; font: 600 28px var(--mono); color: var(--violet); letter-spacing: 0.04em; }
+  .foot { position: absolute; bottom: 42px; font: 500 20px var(--mono); color: rgba(154, 167, 212, 0.72); letter-spacing: 0.04em; }
+
+  /* Transparent quad-screen overlay */
+  .quad-ov { position: relative; width: 1920px; height: 1080px; }
+  .qline-h { position: absolute; left: 0; right: 0; top: 538px; height: 4px; background: linear-gradient(90deg, var(--cyan), var(--violet), var(--pink)); opacity: 0.9; box-shadow: 0 0 18px rgba(62, 232, 255, 0.7); }
+  .qline-v { position: absolute; top: 0; bottom: 0; left: 958px; width: 4px; background: linear-gradient(180deg, var(--cyan), var(--violet), var(--pink)); opacity: 0.9; box-shadow: 0 0 18px rgba(62, 232, 255, 0.7); }
+  .qtag {
+    position: absolute; font: 700 18px var(--mono); letter-spacing: 0.1em; text-transform: uppercase;
+    padding: 8px 18px; border-radius: 10px; background: rgba(6, 10, 26, 0.86);
+    border: 1px solid rgba(62, 232, 255, 0.45); color: #fff;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+  }
+  .qtag b { color: var(--cyan); }
+  .qcenter {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    background: rgba(6, 10, 26, 0.92); border: 2px solid rgba(62, 232, 255, 0.75);
+    border-radius: 26px; padding: 22px 44px; text-align: center;
+    box-shadow: 0 0 50px rgba(62, 232, 255, 0.35), 0 24px 60px rgba(0, 0, 0, 0.85);
+  }
+  .qcenter .t { font: 700 42px var(--head); letter-spacing: -0.02em; }
+  .qcenter .t span { color: var(--cyan); }
+  .qcenter .s { font: 600 18px var(--mono); color: var(--green); margin-top: 6px; letter-spacing: 0.08em; text-transform: uppercase; }
+</style>
+</head>
+<body>
+<div id="mount"></div>
+<script>
+const CARD = new URLSearchParams(location.search).get("card") || "intro";
+const LOGO = `<svg viewBox="0 0 40 40" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3ee8ff"/><stop offset="1" stop-color="#b07bff"/></linearGradient></defs><path d="M20 2 L24 16 L38 20 L24 24 L20 38 L16 24 L2 20 L16 16 Z" fill="url(#lg)"/></svg>`;
+
+const M = document.getElementById("mount");
+if (CARD === "intro") {
+  M.innerHTML = `<div class="stage"><div class="grid"></div><div class="inner">
+    <div class="brand">${LOGO}<span>Enntity · Glitter Engine</span></div>
+    <h1>SparkScore</h1>
+    <div class="sub">Typed, calibrated decisions in <b>~100 ms</b> on one DGX Spark</div>
+    <div class="desc">Nothing generated · One forward pass · Text, knowledge packs, autonomous agents, photos &amp; live video</div>
+    <div class="pills">
+      <div class="pill"><div class="v" style="color:var(--cyan)">107 ms</div><div class="l">JevBench p50 · 5.9× vs BF16</div></div>
+      <div class="pill"><div class="v" style="color:var(--green)">90.9%</div><div class="l">Accuracy · 0.027 ECE</div></div>
+      <div class="pill"><div class="v" style="color:var(--amber)">1.4 s</div><div class="l">27B + ViT Cold Start</div></div>
+      <div class="pill"><div class="v" style="color:var(--pink)">58+ / s</div><div class="l">Photo Library Re-sort</div></div>
+    </div>
+  </div><div class="foot">Every clip that follows is recorded live on one NVIDIA DGX Spark · Nothing sped up</div></div>`;
+} else if (CARD === "act-worlds") {
+  M.innerHTML = `<div class="stage"><div class="grid"></div><div class="inner">
+    <div class="kicker">Autonomous Worlds &amp; Live Feeds</div>
+    <h1 class="med">Hundreds of agents &amp; posts, live</h1>
+    <div class="sub"><b>20 ms</b> per Hacker News judgement · <b>44 ms</b> per villager decision</div>
+    <div class="desc">2D Ant Farm · 3D Village with a 10.5K-token Charter knowledge pack · Live 24-hour Hacker News</div>
+  </div></div>`;
+} else if (CARD === "act-vision") {
+  M.innerHTML = `<div class="stage"><div class="grid"></div><div class="inner">
+    <div class="kicker">Native ViT Vision &amp; FP8 Pack Store</div>
+    <h1 class="med">Photos &amp; film, scored in real time</h1>
+    <div class="sub"><em>58+ photos/sec</em> from UMA memory · <b>52.4/s</b> cold NVMe · <b>4.6 fps</b> 10-question video</div>
+    <div class="desc">Real COCO val2017 library firehose · Tears of Steel read live with 10 typed questions per frame</div>
+  </div></div>`;
+} else if (CARD === "outro") {
+  M.innerHTML = `<div class="stage"><div class="grid"></div><div class="inner">
+    <div class="brand">${LOGO}<span>SparkScore · Glitter Release</span></div>
+    <h1 class="med">System One, local — at full speed</h1>
+    <div class="scoregrid">
+      <div class="sc"><div class="k">JevBench v1.6.1 Public</div><div class="v" style="color:var(--cyan)">107 ms <span style="font-size:28px;color:var(--green)">90.9%</span></div><div class="s">5.9× faster than BF16 · W4A8: 91.3% @ 145 ms</div></div>
+      <div class="sc"><div class="k">Native C++20/CUDA Boot</div><div class="v" style="color:var(--amber)">1.4 sec</div><div class="s">16.02 GiB 27B + ViT .glit · vs ~60 s Atlas</div></div>
+      <div class="sc"><div class="k">12K Knowledge Packs</div><div class="v" style="color:var(--pink)">151 ms</div><div class="s">26.6× vs in-request (4.02 s) · 35/35 house rules</div></div>
+      <div class="sc"><div class="k">Photo Firehose Re-sort</div><div class="v" style="color:var(--green)">58.9 / sec</div><div class="s">125 photos in 2.1 s · 52.4/s cold NVMe read-ahead</div></div>
+      <div class="sc"><div class="k">Live Film (10q / frame)</div><div class="v" style="color:var(--violet)">4.6 fps</div><div class="s">46 decisions/sec · 218 ms answer lag</div></div>
+      <div class="sc"><div class="k">Bit-Exact Determinism</div><div class="v" style="color:var(--ink)">0.000000</div><div class="s">max |Δp| merged vs solo &amp; RAM vs NVMe</div></div>
+    </div>
+    <div class="url">github.com/Enntity/sparkscore</div>
+  </div></div>`;
+} else if (CARD === "quad") {
+  document.documentElement.classList.add("transparent");
+  document.body.classList.add("transparent");
+  M.innerHTML = `<div class="quad-ov">
+    <div class="qline-h"></div><div class="qline-v"></div>
+    <div class="qtag" style="left:20px;top:16px"><b>01</b> · Ant Farm 2D · 160 Live Agents</div>
+    <div class="qtag" style="right:20px;top:16px"><b>02</b> · 3D Village · 10.5K Charter Pack</div>
+    <div class="qtag" style="left:20px;bottom:16px"><b>03</b> · Photo Firehose · 58+ Photos/sec</div>
+    <div class="qtag" style="right:20px;bottom:16px"><b>04</b> · Live Film · 10q/Frame @ 4.6 fps</div>
+    <div class="qcenter">
+      <div class="t">SparkScore · <span>Glitter Engine</span></div>
+      <div class="s">Every Modality Live · One NVIDIA DGX Spark</div>
+    </div>
+  </div>`;
+}
+document.fonts.ready.then(() => { document.body.dataset.ready = "1"; });
+</script>
+</body>
+</html>
