@@ -303,7 +303,7 @@ class Service:
                 rendered = self.renderer.render(state, questions, knowledge, images=images)
             elif knowledge is None:
                 rendered = self.renderer.render(state, questions)
-            elif not hasattr(self.renderer, "knowledge_head"):
+            elif not (hasattr(self.renderer, "knowledge_head") or getattr(self.renderer, "supports_knowledge", False)):
                 raise render.Unsupported("knowledge is supported by the d3-ultra template only")
             else:
                 rendered = self.renderer.render(state, questions, knowledge, pack=getattr(self.backend, "packs", False))

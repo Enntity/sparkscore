@@ -103,7 +103,7 @@ def encode(frames, frames_dir, out_path, skip_s=0.0, fade=True):
 def warm(base):
     """One untimed request first, so the GPU leaves its idle clocks before the
     clip starts; a serving box under traffic is never idle. Not recorded."""
-    body = json.dumps({"model": "sparkscore-d3", "state": "Warm-up.",
+    body = json.dumps({"model": "sparkscore-latest", "state": "Warm-up.",
                        "questions": {"q": {"type": "noul", "instructions": "Is this a warm-up?"}}}).encode()
     req = urllib.request.Request(f"{base}/v1/systemone", body, {"content-type": "application/json"})
     for _ in range(3):

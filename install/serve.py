@@ -44,6 +44,20 @@ def commands(args):
         ck = json.load(f)["checkpoints"][args.checkpoint]
     serve = ck["serve"]
     precision = args.precision or serve.get("default_precision", "w4a4")
+    if args.checkpoint == "nemotron-decision-8b-nvfp4":
+        if precision != "mixed" or args.store_gb or args.packs:
+            raise ValueError("Nemotron uses NVIDIA mixed precision and has no persistent KV packs")
+        layout = os.getenv("SPARKSCORE_LAYOUT") or serve["default_layout"]
+        if layout not in ("accuracy", "throughput"):
+            raise ValueError("SPARKSCORE_LAYOUT must be accuracy or throughput")
+        path = resolve_pack_dir(args, precision)
+        pack = None if path == args.model else [
+            sys.executable, os.path.join(HERE, "pack_nemotron.py"), "--model-dir", args.model, "--out-dir", path]
+        command = [sys.executable, "-m", "tools.sparkscore.nemotron", "--model", path,
+                   "--port", str(args.port), "--layout", layout]
+        if args.knowledge_dir and os.path.isdir(args.knowledge_dir):
+            command += ["--knowledge-dir", args.knowledge_dir]
+        return {}, pack, command
     if precision not in PRECISIONS:
         raise ValueError(f"unsupported precision {precision!r}")
 

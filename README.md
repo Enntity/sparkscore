@@ -20,6 +20,10 @@ on the box.
 
 <p align="center"><img src="docs/assets/demo-inbox.gif" alt="Support tickets routed live on Glitter: team, urgency, refund under the policy and needs-a-human, ~160 ms per ticket on one DGX Spark" width="80%"></p>
 
+**Experimental text model.** Run `./start.sh --model nemotron` for
+[NVIDIA Nemotron 3.5 Decision 8B](docs/NEMOTRON.md). The measurements below
+refer to d3-ultra and earlier baselines.
+
 ## Results on one DGX Spark
 
 JevBench v1.6.1, the 231 public items, latency per question measured at the

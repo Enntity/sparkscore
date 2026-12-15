@@ -23,6 +23,7 @@ set(SPARKSCORE_SOURCES
 if(GLITTER_HAS_CUDA)
   list(APPEND SPARKSCORE_SOURCES
     kernels_dense.cu
+    nemotron.cu
     kernels_gdn.cu
     kernels_attn.cu
     kernels_elem.cu

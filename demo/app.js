@@ -41,7 +41,7 @@ async function systemOne(scene, state, questions, extra = {}) {
     const r = await fetch("/v1/systemone", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ model: "sparkscore-d3", state, questions, ...extra }),
+      body: JSON.stringify({ model: "sparkscore-latest", state, questions, ...extra }),
     });
     if (r.status === 529) { // every slot is busy: back off as the server asks
       await sleep(1000 * (Number(r.headers.get("retry-after")) || 1));
@@ -110,12 +110,18 @@ async function caption(main, sub = "", hold = 3400) {
 function title(t) { document.getElementById("sceneTitle").textContent = t; }
 function done() { window.__demoDone = true; }
 
+let nemotron = false;
 async function health() {
   const chip = document.getElementById("live");
   try {
     const r = await fetch("/health");
     chip.classList.toggle("down", !r.ok);
     if (!r.ok) chip.lastChild.textContent = "OFFLINE";
+    if (r.ok) {
+      const info = await (await fetch("/v1/models")).json();
+      nemotron = info.models[0].name === "sparkscore-nemotron";
+      if (nemotron) document.querySelector(".chips .chip").textContent = "Nemotron 3.5 Decision 8B · FP8/NVFP4";
+    }
   } catch {
     chip.classList.add("down");
     chip.lastChild.textContent = "OFFLINE";
@@ -705,12 +711,12 @@ async function sceneClaims() {
   const [r, one] = await run(D.docs[0]);
   caption(`<b>${r.questions} typed decisions</b> in one engine pass`, `${ms0(r.server)} ms on the server · the same file with 1 question took ${ms0(one.server)} ms`, 4200);
   await sleep(4700);
-  caption("Calibrated, so you choose <b>your own thresholds</b>", "noul · choice · score, each a probability distribution", 3200);
+  caption("Choose <b>your own thresholds</b>", "noul · choice · score, each a probability distribution", 3200);
   await sleep(3700);
 
   // Full speed: the rest of the files back to back, one request in flight. A
   // file and its answers appear together, once its pass is done.
-  caption("Now at <b>full speed</b>: a new claim file every half second", "12 questions per file, one request in flight, live", 0);
+  caption("Now at <b>full speed</b>", "12 questions per file, one request in flight, live", 0);
   H.alone.sub("first file");
   const fast = { files: 0, decisions: 0, server: [] };
   const fastStart = performance.now();
@@ -733,7 +739,7 @@ async function sceneClaims() {
   const secs = (performance.now() - fastStart) / 1000;
   caption(`<b>${fast.files} claim files</b>, <b>${fast.decisions} typed decisions</b> in ${secs.toFixed(1)} s`, `one engine pass per file · p50 ${ms0(Stats.pct(fast.server, 0.5))} ms per file · one DGX Spark`, 0);
   await sleep(4200);
-  caption("Runs locally: <b>the files never leave the box</b>", "d3-ultra 27B · NVFP4 · one DGX Spark", 0);
+  caption("Runs locally: <b>the files never leave the box</b>", document.querySelector(".chips .chip").textContent, 0);
   await sleep(3400);
   done();
 }
@@ -835,7 +841,7 @@ async function scenePacks() {
 
   // 3. In every request.
   showTicket(hero, "Ticket");
-  caption("<b>Today</b>: the handbook goes in every request", "d3 reads it together with each ticket, so no prefix cache can reuse it: 12K tokens recomputed per ticket", 0);
+  caption("<b>Today</b>: the handbook goes in every request", "the model reads the full handbook together with the ticket", 0);
   H.mode("Today");
   hb.classList.add("scan");
   timer(true);
@@ -845,6 +851,13 @@ async function scenePacks() {
   H.ms(ms0(inReq.server), "ms");
   H.tok(inReq.tokens.toLocaleString("en-US"));
   await sleep(3800);
+
+  if (nemotron) {
+    caption("Handbook read with the ticket", "Nemotron recomputes the handbook for every ticket", 0);
+    await sleep(3500);
+    done();
+    return;
+  }
 
   // 4. A knowledge pack, built once.
   caption("Or register it once as a <b>knowledge pack</b>", "PUT /v1/knowledge/acme-handbook · the engine keeps its attention keys and recurrent state", 0);
@@ -931,14 +944,20 @@ function sceneHome() {
     <a href="?scene=guard"><em>02</em><b>Agent Guardrail</b><span>An agent's tool calls checked against a written policy before they run.</span></a>
     <a href="?scene=typing"><em>03</em><b>Live as you type</b><span>A draft reply reviewed on every keystroke burst, one request in flight.</span></a>
     <a href="?scene=claims"><em>04</em><b>Many questions, one pass</b><span>Twelve typed decisions about one insurance claim in a single request.</span></a>
-    <a href="?scene=packs"><em>05</em><b>Knowledge packs</b><span>A 12K-token handbook registered once; every ticket follows its house rules at full speed.</span></a>
+    <a href="?scene=packs"><em>05</em><b>${nemotron ? "Handbook" : "Knowledge packs"}</b><span>${nemotron ? "Read a ticket alongside the support handbook and check its house rules." : "Register the handbook once and reuse its knowledge pack."}</span></a>
   </div>`;
 }
 
 const SCENES = { inbox: sceneInbox, guard: sceneGuard, typing: sceneTyping, claims: sceneClaims, packs: scenePacks, title: sceneTitle, home: sceneHome };
 (async () => {
   await document.fonts.ready;
-  if (SCENE !== "title") await health();
+  await health();
+  if (nemotron) {
+    CARDS.intro = CARDS.outro = { kicker: "SparkScore", h1: "Nemotron 3.5 Decision",
+      h2: "8B · FP8/NVFP4", facts: ["Typed decisions", "Local inference on one DGX Spark"] };
+    CARDS.s5 = CARDS.packs = { kicker: "05", h1: "Support handbook",
+      h2: "Check the house rules", facts: ["Full document in each request"] };
+  }
   window.__ready = true;
   if (AUTO) await sleep(Number(P.get("lead") || 600));
   try {

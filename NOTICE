@@ -53,3 +53,12 @@ tools/nvfp4_convert.py reproduces NVIDIA TensorRT Model Optimizer's (ModelOpt,
 Apache-2.0) NVFP4 and FP8 weight quantization ("max" calibration) bit for bit,
 written independently against nvidia/Qwen3.6-35B-A3B-NVFP4 as the format
 reference. No ModelOpt code is included.
+
+The optional Nemotron path implements NVIDIA Nemotron 3.5 Decision 8B's
+text decision interface, following NVIDIA's decision.json, decision template
+and BF16 reference definitions (OpenMDW-1.1, Copyright 2026 NVIDIA Corporation
+& Affiliates, huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16).
+The Ministral3 rotary convention follows Hugging Face Transformers 5.23.0
+(Apache-2.0, github.com/huggingface/transformers). No checkpoint or template
+is bundled. See the downloaded NVIDIA-Nemotron-3.5-Decision-8B-NVFP4 LICENSE
+and NOTICE for model and tokenizer terms and upstream attribution.

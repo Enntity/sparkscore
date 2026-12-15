@@ -46,7 +46,7 @@ COPY --from=builder /usr/local/bin/glitter /usr/local/bin/glitter
 COPY --from=builder /usr/local/lib/libglitter_runtime.so /usr/local/lib/libglitter_runtime.so
 COPY --from=builder /usr/local/lib/glitter/sparkles/libglitter_sparkle_sparkscore.so /usr/local/lib/glitter/sparkles/libglitter_sparkle_sparkscore.so
 COPY --from=builder /build/engine/LICENSE /opt/sparkscore/notices/GLITTER-LICENSE
-COPY sparkle/pack_sparkscore.py /opt/sparkscore/pack_sparkscore.py
+COPY sparkle/pack_sparkscore.py sparkle/pack_nemotron.py /opt/sparkscore/
 COPY tools/ /opt/sparkscore/tools/
 COPY install/serve.py install/checkpoints.json /opt/sparkscore/
 COPY install/glitter-source.json /opt/sparkscore/glitter-source.json

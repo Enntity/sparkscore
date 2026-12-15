@@ -64,7 +64,7 @@ button.b.hot { border-color: rgba(255, 95, 210, 0.5); }
     </div>
     <div class="chips">
       <span class="chip" id="cN"></span>
-      <span class="chip">d3-ultra 27B · 1× DGX Spark</span>
+      <span class="chip">SparkScore · 1× DGX Spark</span>
       <span class="chip live" id="live"><i></i>LIVE</span>
     </div>
   </header>
@@ -256,7 +256,7 @@ async function pump() {
   const mine = epoch, questions = {};
   for (const v of batch) { v.inflight = true; v.asked = describe(v); questions[v.id] = { type: "choice", instructions: v.name, criteria: CRITERIA }; }
   try {
-    const { j, ms } = await score({ model: "sparkscore-d3", state: stateText(batch.map((v) => v.asked)), questions });
+    const { j, ms } = await score({ model: "sparkscore-latest", state: stateText(batch.map((v) => v.asked)), questions });
     lastMs = ms; lastK = batch.length; live.classList.remove("down");
     // The pass answers everyone at once; show the answers one by one over the time the next pass takes.
     batch.forEach((v, i) => setTimeout(() => {
@@ -284,7 +284,7 @@ async function announce(text, place) {
   if (text && !place) {                       // ask the model where the news is happening
     try {
       const criteria = Object.fromEntries(Object.keys(PLACES).map((k) => [k, null])); criteria.nowhere = "nowhere in particular, or everywhere";
-      const { j } = await score({ model: "sparkscore-d3", state: stateText(), questions: { where: { type: "choice", instructions: "Where in the village is the town crier's news happening?", criteria } } });
+      const { j } = await score({ model: "sparkscore-latest", state: stateText(), questions: { where: { type: "choice", instructions: "Where in the village is the town crier's news happening?", criteria } } });
       const where = j.answers.where.choice;
       if (world.news === text && PLACES[where]) { world.place = where; for (const v of villagers) if (v.action === "look" || v.action === "help") setAction(v, v.action); }
     } catch (error) { console.warn(error); }

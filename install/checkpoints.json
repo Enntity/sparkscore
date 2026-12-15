@@ -42,6 +42,15 @@
         "packs_note": "--packs 8: up to 8 knowledge packs held in UMA pinned memory (PACKS=0 ./start.sh disables them). STORE_GB / STORE_DIR / STORE_DISK_GB switch the pack store into byte-budgeted UMA+NVMe photo library mode.",
         "temperature_fit": "tools.sparkscore.calibrate fitted on kev decision-v4 (clean rows) only; kev transfer-v4/transfer-v9/decision-v7 and JevBench are held out."
       }
+    },
+    "nemotron-decision-8b-nvfp4": {
+      "source": "nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4",
+      "source_revision": "ef1a265d1bb1cf78685ef48cf249a9e3e0b28535",
+      "source_license": "OpenMDW-1.1",
+      "serve": {
+        "default_precision": "mixed",
+        "default_layout": "accuracy"
+      }
     }
   }
 }

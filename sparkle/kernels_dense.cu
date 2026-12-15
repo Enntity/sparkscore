@@ -523,6 +523,22 @@ bool launch_cublaslt_fp8_gemm(const void* act_fp8, const void* w_fp8, const floa
   if (!ctx.ensure_init() || M == 0 || N == 0 || K == 0 || (N % 16u) != 0 || (K % 16u) != 0) {
     return false;
   }
+  const LtPlanKey pkey{1, M, N, K};
+  {
+    std::lock_guard<std::mutex> lk(ctx.mu);
+    for (auto& pl : ctx.plans) {
+      if (!(pl.key == pkey)) continue;
+      if (cublasLtMatmulDescSetAttribute(pl.desc, CUBLASLT_MATMUL_DESC_A_SCALE_POINTER,
+                                         &d_w_scale, sizeof(d_w_scale)) != CUBLAS_STATUS_SUCCESS ||
+          cublasLtMatmulDescSetAttribute(pl.desc, CUBLASLT_MATMUL_DESC_B_SCALE_POINTER,
+                                         &d_a_scale, sizeof(d_a_scale)) != CUBLAS_STATUS_SUCCESS)
+        return false;
+      const float beta = 0.0f;
+      return cublasLtMatmul(ctx.handle, pl.desc, &alpha, w_fp8, pl.la, act_fp8, pl.lb, &beta,
+                            out_bf16, pl.ld, out_bf16, pl.ld, &pl.algo, ctx.workspace,
+                            kCublasLtWsBytes, static_cast<cudaStream_t>(stream)) == CUBLAS_STATUS_SUCCESS;
+    }
+  }
   cublasLtMatmulDesc_t desc = nullptr;
   cublasLtMatrixLayout_t la = nullptr, lb = nullptr, ld = nullptr;
   bool ok = false;
@@ -563,7 +579,13 @@ bool launch_cublaslt_fp8_gemm(const void* act_fp8, const void* w_fp8, const floa
                          out_bf16, ld, &algo, ctx.workspace, kCublasLtWsBytes,
                          s) == CUBLAS_STATUS_SUCCESS);
   }
-  cleanup();
+  if (ok) {
+    std::lock_guard<std::mutex> lk(ctx.mu);
+    if (ctx.plans.size() >= 128) ctx.clear_plans();
+    ctx.plans.push_back(LtPlan{pkey, desc, la, lb, ld, algo});
+  } else {
+    cleanup();
+  }
   return ok;
 }
 

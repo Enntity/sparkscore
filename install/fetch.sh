@@ -12,6 +12,19 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=${1:?usage: install/fetch.sh MODEL_ROOT}
 mkdir -p "$root"
+if [[ ${2:-} == nemotron-decision-8b-nvfp4 ]]; then
+  out=$root/$2
+  read -r repo rev < <(python3 -c 'import json,sys; ck=json.load(open(sys.argv[1]))["checkpoints"][sys.argv[2]]; print(ck["source"], ck["source_revision"])' "$here/checkpoints.json" "$2")
+  mkdir -p "$out"
+  while read -r digest file; do
+    if (cd "$out" && echo "$digest  $file" | sha256sum --quiet -c - 2>/dev/null); then continue; fi
+    curl -fLsS --retry 3 -C - "https://huggingface.co/$repo/resolve/$rev/$file" -o "$out/$file.partial"
+    (cd "$out" && echo "$digest  $file.partial" | sha256sum --quiet -c -)
+    mv "$out/$file.partial" "$out/$file"
+  done < "$here/$2.sha256"
+  touch "$out/.converted"
+  exit 0
+fi
 out=$(cd "$root" && pwd)/d3-ultra-NVFP4
 read -r repo rev < <(python3 -c 'import json,sys; p=json.load(open(sys.argv[1]))["checkpoints"]["d3-ultra-nvfp4"]["published"]; print(p["repo"], p["revision"])' "$here/checkpoints.json")
 [[ $rev =~ ^[0-9a-f]{40}$ ]] || { echo "install/checkpoints.json: no pinned published revision" >&2; exit 2; }

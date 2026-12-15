@@ -173,7 +173,7 @@ async function pump() {
   if (label.choice) { arrived += batch.length; }
   const questions = {}, criteria = Object.fromEntries(Object.keys(TOPICS).map((k) => [k, null]));
   batch.forEach((p, n) => { questions["p" + n] = label.choice ? { type: "choice", instructions: `Post ${n + 1}`, criteria } : { type: "noul", instructions: `Post ${n + 1}` }; });
-  const body = { model: "sparkscore-d3", state: stateFor(label, batch), questions }; if (label.pack) body.knowledge_name = label.pack;
+  const body = { model: "sparkscore-latest", state: stateFor(label, batch), questions }; if (label.pack) body.knowledge_name = label.pack;
   const t0 = performance.now();
   try {
     const r = await fetch("/v1/systemone", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });

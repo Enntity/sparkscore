@@ -197,7 +197,9 @@ __device__ __forceinline__ void v_to_f16_tma(unsigned char* v, unsigned rows, un
 // (its own cp.async writes are visible to it after its own wait, no barrier).
 // The BR=64 kernel converts each pair as it builds a fragment; same
 // conversion, same bits, once for all warps.
-__device__ __forceinline__ void v_to_f16(__nv_bfloat16 (*v)[HP], unsigned tid) {
+template<int Pitch>
+__device__ __forceinline__ void v_to_f16(__nv_bfloat16 (*v)[Pitch], unsigned tid) {
+    constexpr int HD = Pitch - 8, KV_CHUNKS = BC * (HD / 8);
 #pragma unroll
     for (unsigned j = 0; j < KV_CHUNKS / 256; j++) {
         const unsigned i = tid + 256 * j;
@@ -273,7 +275,7 @@ __device__ __forceinline__ void split_combine(unsigned char* smem, const float (
     }
 }
 
-template <bool TMA, bool GQA, unsigned CS = 1>
+template <bool TMA, bool GQA, unsigned CS = 1, int Dim = 256>
 __device__ __forceinline__ void rows128_body(
     const __nv_bfloat16* __restrict__ Q,
     const __nv_bfloat16* __restrict__ K_cache,
@@ -295,20 +297,24 @@ __device__ __forceinline__ void rows128_body(
     const unsigned int sliding_window,
     const unsigned int causal_mask_enabled,
     const float inv_sqrt_d,
-    const CUtensorMap* kmap, const CUtensorMap* vmap
+    const CUtensorMap* kmap, const CUtensorMap* vmap,
+    const int* tiles = nullptr
 ) {
     using namespace rows128;
+    static_assert(Dim == 256 || (Dim == 128 && !TMA && CS == 1 && GQA));
+    constexpr int HD = Dim, HP = Dim + 8, NT_O = Dim / 8, TILE_PAD = BC * HP * 2;
     glitter_pdl_enter();
     // GQA: blockIdx.x is the KV head and the CTA's rows are its G query
     // heads' rows interleaved, flat index f = row * G + head-in-group, so a
     // short stream fills one tile instead of G mostly empty ones.
     const unsigned G = num_q_heads / num_kv_heads;
-    const unsigned b = blockIdx.z;
+    // For dense HD128, schedule exactly the active tiles across ragged streams.
+    const unsigned b = Dim == 128 ? tiles[2 * blockIdx.y] : blockIdx.z;
     static_assert(CS == 1 || GQA, "split entries are GQA-packed");
     const unsigned q_head = GQA ? 0u : blockIdx.x;
     const unsigned kv_head = GQA ? blockIdx.x / CS : q_head / G;
     if (b >= batch_size || (GQA ? kv_head >= num_kv_heads : q_head >= num_q_heads)) return;
-    const int* const __restrict__ block_table = block_table_ptrs[b];
+    const int* const __restrict__ block_table = Dim == 128 ? nullptr : block_table_ptrs[b];
     unsigned q_base_b, q_len_eff = q_len;
     if (cu_seqlens != nullptr) {
         q_base_b = (unsigned)cu_seqlens[b];
@@ -326,7 +332,7 @@ __device__ __forceinline__ void rows128_body(
     [[maybe_unused]] const unsigned rank = blockIdx.x % CS;
     const bool split = CS > 1 && pack_streams != nullptr && pack_streams[b] != 0
         && stream_splits(kv_len, q_len_eff);
-    const unsigned q_block = CS > 1 && !split ? blockIdx.y * CS + rank : blockIdx.y;
+    const unsigned q_block = Dim == 128 ? tiles[2 * blockIdx.y + 1] : CS > 1 && !split ? blockIdx.y * CS + rank : blockIdx.y;
     const unsigned tid = threadIdx.x, warp = tid / 32, lane = tid % 32;
     const unsigned grp = lane >> 2, tq = lane & 3;
     // Tile rows are flat indices; pos() is a flat index's row in the stream
@@ -353,6 +359,26 @@ __device__ __forceinline__ void rows128_body(
     // Byte offset of (row, col) in a tile.
     const auto at = [](unsigned row, unsigned col) { return TMA ? swz(row, col) : (row * HP + col) * 2; };
     const auto rows_of = [&](unsigned blk) { return min((unsigned)BC, kv_len - blk * BC); };
+
+    auto fetch = [&](unsigned char* dst, const __nv_bfloat16* src, unsigned start) {
+        if constexpr (Dim == 256) {
+            load_kv(pad(dst), src, block_table, start, kv_len, kv_head, cache_block_size, num_kv_heads, tid);
+        } else {
+            // [shared state][own branch], without duplicated KV or tail replay.
+            // q_offset = 0 for independent full reads and the state stream.
+            const unsigned col = (tid % 16) * 8;
+#pragma unroll
+            for (unsigned j = 0; j < 32; j += 16) {
+                const unsigned row = tid / 16 + j, logical = start + row;
+                const unsigned physical = logical < q_offset ? logical : q_base_b + logical - q_offset;
+                auto* out = &pad(dst)[row][col];
+                if (logical < kv_len)
+                    cp16(out, src + (physical * num_kv_heads + kv_head) * Dim + col);
+                else
+                    *reinterpret_cast<uint4*>(out) = make_uint4(0, 0, 0, 0);
+            }
+        }
+    };
 
     // KV extent of the tile, as the BR=64 kernel derives it for its own rows.
     unsigned num_kv_blocks = (kv_len + BC - 1) / BC;
@@ -388,10 +414,8 @@ __device__ __forceinline__ void rows128_body(
             issue_tma(kt[0], vt[0], &bars[0], kmap, vmap, block_table, kv_block_lo * BC, kv_len, kv_head);
     } else {
         if (num_kv_blocks > 0) {
-            load_kv(pad(kt[0]), K_cache, block_table, kv_block_lo * BC, kv_len, kv_head, cache_block_size,
-                    num_kv_heads, tid);
-            load_kv(pad(vt[0]), V_cache, block_table, kv_block_lo * BC, kv_len, kv_head, cache_block_size,
-                    num_kv_heads, tid);
+            fetch(kt[0], K_cache, kv_block_lo * BC);
+            fetch(vt[0], V_cache, kv_block_lo * BC);
         }
         cp_commit();
     }
@@ -441,10 +465,8 @@ __device__ __forceinline__ void rows128_body(
                           kv_len, kv_head);
         } else {
             if (next) {
-                load_kv(pad(kt[buf ^ 1]), K_cache, block_table, (kv_block + 1) * BC, kv_len, kv_head,
-                        cache_block_size, num_kv_heads, tid);
-                load_kv(pad(vt[buf ^ 1]), V_cache, block_table, (kv_block + 1) * BC, kv_len, kv_head,
-                        cache_block_size, num_kv_heads, tid);
+                fetch(kt[buf ^ 1], K_cache, (kv_block + 1) * BC);
+                fetch(vt[buf ^ 1], V_cache, (kv_block + 1) * BC);
             }
             cp_commit();
         }

@@ -401,7 +401,7 @@ async function pump() {
   const mine = epoch, questions = {}, t0 = performance.now(), anyFam = batch.some((v) => v.fam);
   for (const v of batch) { v.inflight = true; v.asked = describe(v); questions[v.id] = { type: "choice", instructions: v.name, criteria: v.fam ? HOME_CRITERIA : CRITERIA }; }
   try {
-    const body = { model: "sparkscore-d3", state: stateText(batch.map((v) => v.asked), anyFam ? HOME_KEYS : KEYS), questions };
+    const body = { model: "sparkscore-latest", state: stateText(batch.map((v) => v.asked), anyFam ? HOME_KEYS : KEYS), questions };
     if (world.law) body.knowledge_name = "charter";
     const readsAtStart = readingNow ? -1 : reads;
     const j = await score(body);
@@ -440,7 +440,7 @@ async function announce(text, place) {
   if (text && !place) {                        // ask the model where the news is happening
     try {
       const criteria = Object.fromEntries(Object.keys(PLACES).map((k) => [k, null])); criteria.nowhere = "nowhere in particular, or everywhere";
-      const j = await score({ model: "sparkscore-d3", state: stateText(), questions: { where: { type: "choice", instructions: "Where in the village is the town crier's news happening?", criteria } } });
+      const j = await score({ model: "sparkscore-latest", state: stateText(), questions: { where: { type: "choice", instructions: "Where in the village is the town crier's news happening?", criteria } } });
       const where = j.answers.where.choice;
       if (world.news === text && PLACES[where]) { world.place = where; for (const v of villagers) if (v.action === "look" || v.action === "help") plan(v, v.action); }
     } catch (error) { console.warn(error); }

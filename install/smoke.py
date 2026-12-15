@@ -35,7 +35,7 @@ def main():
     headers = {"content-type": "application/json"}
     if os.environ.get("SPARKSCORE_API_KEY"):
         headers["authorization"] = f"Bearer {os.environ['SPARKSCORE_API_KEY']}"
-    req = urllib.request.Request(f"{base}/v1/systemone", json.dumps(REQUEST).encode(), headers)
+    req = urllib.request.Request(f"{base}/v1/systemone", json.dumps(dict(REQUEST, model=sys.argv[2] if len(sys.argv) > 2 else REQUEST["model"])).encode(), headers)
     t0 = time.perf_counter()
     with urllib.request.urlopen(req, timeout=120) as r:
         body = json.load(r)

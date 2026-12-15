@@ -48,6 +48,18 @@ class Commands(unittest.TestCase):
         self.assertNotIn("--store-gb", glitter_cmd)
         self.assertNotIn("--store-dir", glitter_cmd)
 
+    def test_nemotron_uses_its_own_packer_and_service(self):
+        cfg = args(checkpoint="nemotron-decision-8b-nvfp4")
+        _, pack, cmd = serve.commands(cfg)
+        self.assertTrue(pack[1].endswith("pack_nemotron.py"))
+        self.assertEqual(flag(pack, "--out-dir"), "/packs/nemotron-decision-8b-nvfp4-mixed")
+        self.assertEqual(flag(cmd, "--model"), flag(pack, "--out-dir"))
+        self.assertIn("tools.sparkscore.nemotron", cmd)
+        self.assertNotIn("--temperature", cmd)
+        cfg.precision = "w4a8"
+        with self.assertRaises(ValueError):
+            serve.commands(cfg)
+
     def test_w4a8_packs_custom_layout_and_passes_precision_flag(self):
         _, pack_cmd, glitter_cmd = serve.commands(args(precision="w4a8"))
         self.assertEqual(flag(pack_cmd, "--layout"), "custom")

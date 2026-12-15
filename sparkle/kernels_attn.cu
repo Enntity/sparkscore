@@ -326,3 +326,21 @@ void launch_prefill_paged_rows128_gqa(const void* q_bf16, const void* k_cache, c
 }
 
 }  // namespace glitter::sparkscore
+
+namespace glitter::sparkscore {
+// Each stream is fully bidirectional within its own logical KV extent.
+// Use that extent as state_end to disable the causal tile bound as well.
+__global__ void __launch_bounds__(256) nemotron_attention_kernel(
+    const __nv_bfloat16* q, const __nv_bfloat16* k, const __nv_bfloat16* v, __nv_bfloat16* out,
+    const int* cu, const int* lens, const int* tiles, int streams, int rows) {
+  rows128_body<false, true, 1, 128>(q, k, v, out, nullptr, streams, cu, lens, lens, nullptr,
+      rows, 0, 0, 32, 8, 128, 0, 0, 0, 0.08838834765f, nullptr, nullptr, tiles);
+}
+
+void nemotron_attention(const void* q, const void* k, const void* v, void* out, const int* cu,
+                        const int* lens, const int* tiles, int streams, int rows, int count, void* stream) {
+  nemotron_attention_kernel<<<dim3(8, count), 256, 4 * 32 * 136 * 2, static_cast<cudaStream_t>(stream)>>>(
+      static_cast<const __nv_bfloat16*>(q), static_cast<const __nv_bfloat16*>(k),
+      static_cast<const __nv_bfloat16*>(v), static_cast<__nv_bfloat16*>(out), cu, lens, tiles, streams, rows);
+}
+}  // namespace glitter::sparkscore
