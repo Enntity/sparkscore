@@ -39,13 +39,13 @@ void launch_quant_fp8_static(const void* x_bf16, void* q_out, std::uint32_t M, s
 /// `out[M, N] = alpha * (act_fp4 @ w_fp4^T)` with `128x4` swizzled `VEC16_UE4M3` scales.
 bool launch_cublaslt_nvfp4_gemm(const void* act_fp4, const void* act_sf, const void* w_fp4,
                                 const void* w_sf, float alpha, void* out_bf16, std::uint32_t M,
-                                std::uint32_t N, std::uint32_t K, void* stream);
+                                std::uint32_t N, std::uint32_t K, void* stream, std::uint8_t group = 0);
 
 /// Row-invariant deterministic (`splitK=1`, fixed algo per `(N, K, bucket)`) cuBLASLt FP8 GEMM:
 /// `out[M, N] = alpha * (act_fp8 @ w_fp8^T)` with scalar FP32 scales (`SCALAR_32F`).
 bool launch_cublaslt_fp8_gemm(const void* act_fp8, const void* w_fp8, const float* d_w_scale,
                               const float* d_a_scale, float alpha, void* out_bf16, std::uint32_t M,
-                              std::uint32_t N, std::uint32_t K, void* stream);
+                              std::uint32_t N, std::uint32_t K, void* stream, std::uint8_t group = 0);
 
 /// Custom W4A4 / W4A8 MLP fused gate+up+SiLU on transposed `[K/2, N]` weights.
 void launch_w4a4_gate_up_silu(const void* x_bf16, const void* gate_w, const void* gate_s,

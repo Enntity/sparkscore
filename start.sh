@@ -5,7 +5,7 @@
 #
 #   ./start.sh                 prepare whatever is missing (image, weights), serve, then smoke-test
 #   ./start.sh --precision w4a8   the same, with W4A8 instead of the W4A4 default
-#   ./start.sh --model nemotron [--layout accuracy|throughput]   NVIDIA Decision 8B
+#   ./start.sh --model nemotron [--layout accuracy|throughput] [--precision w4a4|mixed]   NVIDIA Decision 8B
 #   ./start.sh build           pull the published image, or build it if it isn't published
 #   ./start.sh convert         download the published NVFP4 weights (22 GB), checked by checksum
 #   ./start.sh stop | status | logs
@@ -37,7 +37,7 @@ while [[ ${1:-} == --* ]]; do
   case $1 in
     --model) MODEL=${2:?--model needs d3-ultra or nemotron} ;;
     --layout) LAYOUT=${2:?--layout needs accuracy or throughput} ;;
-    --precision) PRECISION=${2:?--precision needs w4a4 or w4a8} ;;
+    --precision) PRECISION=${2:?--precision needs w4a4, w4a8 or mixed} ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
   shift 2
@@ -51,10 +51,14 @@ case $MODEL in
     pack_key=$checkpoint-${PRECISION:-w4a4}
     model_id=sparkscore-d3 ;;
   nemotron)
-    [[ -z $PRECISION && ( $LAYOUT == accuracy || $LAYOUT == throughput ) ]] || { echo 'Nemotron takes --layout accuracy|throughput and uses mixed precision' >&2; exit 2; }
+    [[ $LAYOUT == accuracy || $LAYOUT == throughput ]] || { echo 'invalid Nemotron layout' >&2; exit 2; }
+    [[ -z $PRECISION || $PRECISION == w4a4 || $PRECISION == mixed ]] || { echo 'Nemotron takes --precision w4a4|mixed' >&2; exit 2; }
+    if [[ -z $PRECISION ]]; then
+      if [[ $LAYOUT == throughput ]]; then PRECISION=mixed; else PRECISION=w4a4; fi
+    fi
     checkpoint=nemotron-decision-8b-nvfp4
     model=$MODEL_ROOT/$checkpoint
-    pack_key=$checkpoint-mixed
+    pack_key=$checkpoint-$PRECISION
     model_id=sparkscore-nemotron ;;
   *) echo '--model needs d3-ultra or nemotron' >&2; exit 2 ;;
 esac
@@ -113,7 +117,7 @@ case ${1:-up} in
   stop) docker rm -f "$NAME" >/dev/null 2>&1 && say stopped || true ;;
   status) docker ps -a --filter "name=^$NAME\$" --format '{{.Names}}  {{.Status}}  {{.Image}}'
           docker exec "$NAME" python3 -c 'import json; m=json.load(open("/opt/sparkscore/glitter-source.json")); print("engine:", m["repository"], m["branch"], m["commit"])' 2>/dev/null || true
-          docker exec "$NAME" sh -c 'if [ "$SPARKSCORE_CHECKPOINT" = nemotron-decision-8b-nvfp4 ]; then echo "Nemotron mixed $SPARKSCORE_LAYOUT"; else echo "D3 ${SPARKSCORE_PRECISION:-w4a4}"; fi' 2>/dev/null || true
+          docker exec "$NAME" sh -c 'if [ "$SPARKSCORE_CHECKPOINT" = nemotron-decision-8b-nvfp4 ]; then echo "Nemotron ${SPARKSCORE_PRECISION:-mixed} $SPARKSCORE_LAYOUT"; else echo "D3 ${SPARKSCORE_PRECISION:-w4a4}"; fi' 2>/dev/null || true
           curl -sf "http://127.0.0.1:$PORT/v1/limits" && echo ;;
   logs) docker logs -f --tail 100 "$NAME" ;;
   *) sed -n '2,25p' "$0" >&2; exit 2 ;;

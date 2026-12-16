@@ -37,8 +37,7 @@ RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
     python3 python3-venv python3-numpy ca-certificates curl \
     zlib1g libjpeg-turbo8 libwebp7 && \
     rm -rf /var/lib/apt/lists/*
-# Optional benchmark / tools venv (tokenizer + chat template only; no torch).
-# The serving hot path is 100% native C++/CUDA via `glitter serve-sparkscore`.
+# Tokenizer, decision template, and benchmark tools. Inference runs in the CUDA plugin.
 COPY tools/sparkscore/requirements.txt /tmp/requirements.txt
 RUN python3 -m venv --system-site-packages /opt/venv && \
     /opt/venv/bin/pip install --no-cache-dir -q -r /tmp/requirements.txt

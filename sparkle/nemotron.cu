@@ -6,6 +6,7 @@
 
 #include <cuda_bf16.h>
 #include <cuda_fp8.h>
+#include <cuda_fp16.h>
 #include <cuda_runtime.h>
 
 #include <algorithm>
@@ -31,7 +32,7 @@ constexpr int Streams = Questions + 1, Tiles = Capacity / 32 + Streams;
 
 struct Read {
   U tokens[Capacity], pos[Capacity];
-  int cu[Streams + 1], lens[Streams], tiles[2 * Tiles];
+  int cu[Streams + 1], lens[Streams], tiles[2 * Tiles], last[2 * Questions];
   U marks[Questions], branch[Pairs], code[Pairs];
 };
 
@@ -53,8 +54,11 @@ __global__ void split_rope(const B* x, B* q, B* k, B* v, const U* pos, const flo
   x += row * QKV + j;
   if (j >= H + KV) {
     v += row * KV + j - H - KV;
-    v[0] = x[0];
-    v[64] = x[64];
+    // The P*V MMA consumes FP16. Convert once per value instead of
+    // redoing the same conversion in every attention tile that uses it.
+    auto* values = reinterpret_cast<__half*>(v);
+    values[0] = __float2half_rn(float(x[0]));
+    values[64] = __float2half_rn(float(x[64]));
     return;
   }
   U p = pos[row];
@@ -161,8 +165,9 @@ struct Projection {
   float act, scale;
   void run(int m, void* x, void* xs, B* y, cudaStream_t stream) const {
     const auto* one = static_cast<const float*>(sf);
-    bool ok = fp4 ? launch_cublaslt_nvfp4_gemm(x, xs, w, sf, act * scale, y, m, n, k, stream)
-                  : launch_cublaslt_fp8_gemm(x, w, one, one, act * scale, y, m, n, k, stream);
+    const int group = m <= 128 ? 1 : m <= 320 ? 2 : m <= 640 ? 3 : 4;
+    bool ok = fp4 ? launch_cublaslt_nvfp4_gemm(x, xs, w, sf, act * scale, y, m, n, k, stream, group)
+                  : launch_cublaslt_fp8_gemm(x, w, one, one, act * scale, y, m, n, k, stream, group);
     if (!ok) throw std::runtime_error("Nemotron cuBLASLt failed: " + std::to_string(m) + "x" +
                                        std::to_string(n) + "x" + std::to_string(k));
   }
@@ -269,6 +274,21 @@ struct Engine {
     take(dev, 1);
     check(cudaMallocHost(&host, sizeof(Read)));
     *host = {};
+    // Warm one projection per precision and shape for each tuning group.
+    // A long first request must not pick the kernel used for every small one.
+    check(cudaMemsetAsync(x, 0, 1536 * I, stream));
+    check(cudaMemsetAsync(xs, 0, 1536 * I / 16, stream));
+    bool tuned[2][4]{};
+    for (const auto& l : layers) {
+      int i = 0;
+      for (const auto* w : {&l.qkv, &l.o, &l.gu, &l.down}) {
+        if (!tuned[w->fp4][i]) {
+          for (int m : {96, 240, 512, 1536}) w->run(m, x, xs, tmp, stream);
+          tuned[w->fp4][i] = true;
+        }
+        ++i;
+      }
+    }
     yarn<<<Capacity, 64, 0, stream>>>(rope);
     check(cudaStreamSynchronize(stream));
   }
@@ -293,6 +313,8 @@ struct Engine {
           counts[i] > U(Pairs - pairs)) throw std::runtime_error("invalid Nemotron branch");
       append(sizes[i], prefix);
       host->marks[i] = cursor - 1;
+      host->last[2 * i] = streams - 1;
+      host->last[2 * i + 1] = (sizes[i] - 1) / 32;
       if (ids[cursor - 1] != 100) throw std::runtime_error("missing decision mask");
       for (U j = 0; j < counts[i]; ++j) {
         host->branch[pairs] = i;
@@ -301,20 +323,22 @@ struct Engine {
     }
     if (cursor != rows || *std::max_element(ids, ids + rows) >= 131072)
       throw std::runtime_error("invalid Nemotron token IDs");
+    std::fill(host->marks + n, host->marks + ((n + 15) & ~15), 0u);
     std::copy_n(ids, rows, host->tokens);
     trace.count = 0;
     auto mark = [&](const char* op) { trace.mark(op, stream); };
     mark("start");
     check(cudaMemcpyAsync(dev, host, sizeof(Read), cudaMemcpyHostToDevice, stream));
-    const int m = (rows + 15) & ~15;
+    int m = (rows + 15) & ~15;
     launch_embed_gather(embed, dev->tokens, hidden, m, H, stream);
     if (m != rows) check(cudaMemsetAsync(attn + rows * H, 0, (m - rows) * H * sizeof(B), stream));
     mark("input");
+    B* state = hidden;
     auto normalized = [&](B* add, B* gamma, const Projection& w) {
       if (w.fp4)
-        norm<4><<<m, 512, 0, stream>>>(hidden, add, gamma, x, xs, 1.f / w.act, nullptr);
+        norm<4><<<m, 512, 0, stream>>>(state, add, gamma, x, xs, 1.f / w.act, nullptr);
       else
-        norm<8><<<m, 512, 0, stream>>>(hidden, add, gamma, x, xs, 1.f / w.act, nullptr);
+        norm<8><<<m, 512, 0, stream>>>(state, add, gamma, x, xs, 1.f / w.act, nullptr);
       mark(w.fp4 ? "norm4" : "norm8");
       w.run(m, x, xs, tmp, stream);
       mark(w.n == QKV ? (w.fp4 ? "qkv4" : "qkv8") : (w.fp4 ? "gu4" : "gu8"));
@@ -324,10 +348,21 @@ struct Engine {
       normalized(residual, l.input, l.qkv);
       split_rope<<<dim3(12, rows), 256, 0, stream>>>(tmp, q, k, v, dev->pos, rope);
       mark("rope");
-      nemotron_attention(q, k, v, attn, dev->cu, dev->lens, dev->tiles, streams, rows, tiles, stream);
+      const bool last = &l == &layers.back();
+      nemotron_attention(q, k, v, attn, dev->cu, dev->lens, last ? dev->last : dev->tiles,
+                         streams, rows, last ? n : tiles, stream);
       mark("attention");
-      if (l.o.fp4) launch_quant_fp4_swz_tiled(attn, x, xs, m, H, 1.f / l.o.act, stream);
-      else launch_quant_fp8_static(attn, x, m, H, 1.f / l.o.act, stream);
+      if (last) {
+        // After the last attention only the decision masks feed the readout.
+        // q and attn are dead once the two gathers finish. Padded marks use row zero.
+        m = (n + 15) & ~15;
+        launch_gather_rows(attn, dev->marks, q, m, H, stream);
+        launch_gather_rows(hidden, dev->marks, attn, m, H, stream);
+        state = attn;
+      }
+      auto* context = last ? q : attn;
+      if (l.o.fp4) launch_quant_fp4_swz_tiled(context, x, xs, m, H, 1.f / l.o.act, stream);
+      else launch_quant_fp8_static(context, x, m, H, 1.f / l.o.act, stream);
       mark(l.o.fp4 ? "quant4" : "quant8");
       l.o.run(m, x, xs, tmp, stream);
       mark(l.o.fp4 ? "out4" : "out8");
@@ -341,13 +376,13 @@ struct Engine {
       mark(l.down.fp4 ? "down4" : "down8");
       residual = tmp;
     }
-    norm<16><<<n, 512, 0, stream>>>(hidden, residual, final_norm, x, nullptr, 1.f, dev->marks);
+    norm<16><<<n, 512, 0, stream>>>(state, residual, final_norm, x, nullptr, 1.f, nullptr);
     launch_gpu_readout_logits(x, codes, dev->branch, dev->code, logits, pairs, H, stream);
     check(cudaGetLastError());
     check(cudaMemcpyAsync(output, logits, pairs * sizeof(float), cudaMemcpyDeviceToHost, stream));
     mark("readout");
     check(cudaStreamSynchronize(stream));
-    trace.report(rows, m);
+    trace.report(rows, (rows + 15) & ~15);
   }
 };
 

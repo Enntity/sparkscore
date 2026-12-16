@@ -48,7 +48,8 @@
       "source_revision": "ef1a265d1bb1cf78685ef48cf249a9e3e0b28535",
       "source_license": "OpenMDW-1.1",
       "serve": {
-        "default_precision": "mixed",
+        "default_precision": "w4a4",
+        "throughput_precision": "mixed",
         "default_layout": "accuracy"
       }
     }

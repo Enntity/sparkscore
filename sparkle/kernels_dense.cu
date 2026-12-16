@@ -245,12 +245,10 @@ __global__ void __launch_bounds__(256) quant_fp8_static_kernel(
   reinterpret_cast<uint4*>(q_out)[idx] = make_uint4(o[0], o[1], o[2], o[3]);
 }
 
-// ── cuBLASLt NVFP4 & FP8 deterministic (`splitK=1`, fixed algo per (N, K)) ──
-// IMPORTANT: Keying ONLY by (kind, N, K) guarantees the EXACT SAME K-tile & reduction order
-// for EVERY batch size M -> 100% bit-exact row-invariant determinism (max |dp| == 0.000000)!
-
+// Split K stays disabled. D3 uses a fixed algorithm across all M. Nemotron
+// tunes separate groups for small, medium, and compute-bound projections.
 struct LtAlgoKey {
-  std::uint8_t kind;  // 0 = NVFP4, 1 = FP8
+  std::uint8_t kind;  // low bit: 0 = NVFP4, 1 = FP8. High bits: tuning group.
   std::uint32_t n;
   std::uint32_t k;
   bool operator==(const LtAlgoKey& o) const { return kind == o.kind && n == o.n && k == o.k; }
@@ -442,13 +440,13 @@ void launch_quant_fp8_static(const void* x_bf16, void* q_out, std::uint32_t M, s
 
 bool launch_cublaslt_nvfp4_gemm(const void* act_fp4, const void* act_sf, const void* w_fp4,
                                 const void* w_sf, float alpha, void* out_bf16, std::uint32_t M,
-                                std::uint32_t N, std::uint32_t K, void* stream) {
+                                std::uint32_t N, std::uint32_t K, void* stream, std::uint8_t group) {
   auto& ctx = lt_ctx();
   if (!ctx.ensure_init() || M == 0 || N == 0 || K == 0 || (N % 16u) != 0 || (K % 32u) != 0) {
     return false;
   }
   auto s = static_cast<cudaStream_t>(stream);
-  const LtPlanKey pkey{0, M, N, K};
+  const LtPlanKey pkey{static_cast<std::uint8_t>(2 * group + 0), M, N, K};
   const float beta = 0.0f;
 
   // Fast path: reuse cached cuBLASLt descriptors + algo (zero Create/Destroy overhead!)
@@ -497,7 +495,7 @@ bool launch_cublaslt_nvfp4_gemm(const void* act_fp4, const void* act_sf, const v
     destroy_pl();
     return false;
   }
-  if (!pick_best_lt_algo(ctx, LtAlgoKey{0, N, K}, pl.desc, pl.la, pl.lb, pl.ld, w_fp4, act_fp4,
+  if (!pick_best_lt_algo(ctx, LtAlgoKey{static_cast<std::uint8_t>(2 * group + 0), N, K}, pl.desc, pl.la, pl.lb, pl.ld, w_fp4, act_fp4,
                          out_bf16, alpha, s, pl.algo)) {
     destroy_pl();
     return false;
@@ -518,12 +516,12 @@ bool launch_cublaslt_nvfp4_gemm(const void* act_fp4, const void* act_sf, const v
 
 bool launch_cublaslt_fp8_gemm(const void* act_fp8, const void* w_fp8, const float* d_w_scale,
                               const float* d_a_scale, float alpha, void* out_bf16, std::uint32_t M,
-                              std::uint32_t N, std::uint32_t K, void* stream) {
+                              std::uint32_t N, std::uint32_t K, void* stream, std::uint8_t group) {
   auto& ctx = lt_ctx();
   if (!ctx.ensure_init() || M == 0 || N == 0 || K == 0 || (N % 16u) != 0 || (K % 16u) != 0) {
     return false;
   }
-  const LtPlanKey pkey{1, M, N, K};
+  const LtPlanKey pkey{static_cast<std::uint8_t>(2 * group + 1), M, N, K};
   {
     std::lock_guard<std::mutex> lk(ctx.mu);
     for (auto& pl : ctx.plans) {
@@ -572,7 +570,7 @@ bool launch_cublaslt_fp8_gemm(const void* act_fp8, const void* w_fp8, const floa
   }
   auto s = static_cast<cudaStream_t>(stream);
   cublasLtMatmulAlgo_t algo{};
-  if (pick_best_lt_algo(ctx, LtAlgoKey{1, N, K}, desc, la, lb, ld, w_fp8, act_fp8, out_bf16, alpha,
+  if (pick_best_lt_algo(ctx, LtAlgoKey{static_cast<std::uint8_t>(2 * group + 1), N, K}, desc, la, lb, ld, w_fp8, act_fp8, out_bf16, alpha,
                         s, algo)) {
     const float beta = 0.0f;
     ok = (cublasLtMatmul(ctx.handle, desc, &alpha, w_fp8, la, act_fp8, lb, &beta, out_bf16, ld,

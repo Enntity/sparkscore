@@ -326,7 +326,7 @@ __device__ __forceinline__ void rows128_body(
         kv_len = (unsigned)kv_lens[b];
         if (cu_seqlens != nullptr && kv_len >= q_len_eff) q_offset = kv_len - q_len_eff;
     }
-    const int s_end = state_end != nullptr ? state_end[b] : -1;
+    const int s_end = Dim == 128 ? int(kv_len) : state_end != nullptr ? state_end[b] : -1;
     // Split entries: rank r of the cluster takes chunk r of a split stream's
     // tile, or whole tile CS y + r of another stream.
     [[maybe_unused]] const unsigned rank = blockIdx.x % CS;
@@ -444,7 +444,7 @@ __device__ __forceinline__ void rows128_body(
         }
     } else {
         cp_wait();
-        v_to_f16(pad(vt[0]), tid);
+        if constexpr (Dim == 256) v_to_f16(pad(vt[0]), tid);
     }
 
     float acc_o[NT_O][4];
@@ -500,7 +500,7 @@ __device__ __forceinline__ void rows128_body(
         // ── masks and online softmax (the BR=64 kernel's, row for row) ──
         // A tile no mask can touch for any of the warp's rows skips them.
         const unsigned qw_lo = q_offset + pos(q_start + wm), qw_hi = q_offset + pos(q_start + wm + 15);
-        const bool full = kv_start + BC <= kv_len && wm + 16 <= q_tile_len && sliding_window == 0 &&
+        const bool full = Dim == 128 ? kv_start + BC <= kv_len : kv_start + BC <= kv_len && wm + 16 <= q_tile_len && sliding_window == 0 &&
             (s_end >= 0 ? (qw_hi < (unsigned)s_end || qw_lo >= (unsigned)s_end
                                ? kv_start + BC <= (qw_lo < (unsigned)s_end ? (unsigned)s_end : kv_len)
                                : kv_start + BC <= (unsigned)s_end)
@@ -511,6 +511,13 @@ __device__ __forceinline__ void rows128_body(
             acc_s[nt][2] *= inv_sqrt_d; acc_s[nt][3] *= inv_sqrt_d;
             if (full) continue;
             const unsigned c0 = nt * 8 + tq * 2, c1 = c0 + 1;
+            if constexpr (Dim == 128) {
+                // All queries see the full stream. Output guards discard
+                // unused query lanes. Only the last KV tile needs masking.
+                if (c0 >= kv_tile_len) { acc_s[nt][0] = -1e30f; acc_s[nt][2] = -1e30f; }
+                if (c1 >= kv_tile_len) { acc_s[nt][1] = -1e30f; acc_s[nt][3] = -1e30f; }
+                continue;
+            }
             const unsigned qr0 = q_offset + pos(q_start + row0), qr1 = q_offset + pos(q_start + row1);
             if (s_end >= 0) {
                 const unsigned lim0 = (qr0 < (unsigned)s_end) ? (unsigned)s_end : kv_len;
@@ -609,7 +616,7 @@ __device__ __forceinline__ void rows128_body(
                 v_to_f16_tma(vt[buf ^ 1], rows_of(kv_block + 1), tid);
             } else {
                 cp_wait();
-                v_to_f16(pad(vt[buf ^ 1]), tid);
+                if constexpr (Dim == 256) v_to_f16(pad(vt[buf ^ 1]), tid);
             }
         }
     }

@@ -1,22 +1,23 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The SparkScore container entry point: one native Glitter SM121 server on
+"""The SparkScore container entry point: one decision server on
 0.0.0.0:8015 (zero Python proxy hop), configured from install/checkpoints.json.
 
     serve.py [--checkpoint d3-ultra-nvfp4] [--model /model] [--pack-dir /packs]
-             [--precision w4a4|w4a8] [--packs N] [--knowledge-dir /knowledge]
+             [--precision w4a4|w4a8|mixed] [--packs N] [--knowledge-dir /knowledge]
              [--store-gb G [--store-disk-gb D [--store-dir /store]]]
     serve.py --print       show the pack and server command lines, then exit
 
 When --model points to a Hugging Face NVFP4 checkpoint directory (containing
 config.json), serve.py packs it once into a 256B-aligned Glitter `.glit` bundle
 under --pack-dir/<checkpoint>-<precision>/ (persisted across container restarts
-by ./start.sh) and execs `glitter serve-sparkscore` directly. Subsequent starts
-skip packing and come up in ~1.4 seconds. When --model already contains
+by ./start.sh). D3 uses glitter serve-sparkscore. Nemotron uses an in-process
+Python HTTP service with the same CUDA plugin. Subsequent starts skip packing. When --model already contains
 sparkle.json, it is served directly without packing.
 
 Environment variables (forwarded by ./start.sh):
   SPARKSCORE_API_KEY       Bearer token required on all routes except /health
-  SPARKSCORE_PRECISION     w4a4 (default) or w4a8
+  SPARKSCORE_PRECISION     D3 w4a4 or w4a8, Nemotron w4a4 or mixed
+  SPARKSCORE_LAYOUT        Nemotron accuracy or throughput
   SPARKSCORE_PACKS         knowledge packs held in UMA RAM (0 turns packs off)
   SPARKSCORE_KNOWLEDGE_DIR directory of *.md / *.txt knowledge documents
   SPARKSCORE_STORE_GB      UMA RAM budget (GiB) for the knowledge/image pack store
@@ -45,16 +46,25 @@ def commands(args):
     serve = ck["serve"]
     precision = args.precision or serve.get("default_precision", "w4a4")
     if args.checkpoint == "nemotron-decision-8b-nvfp4":
-        if precision != "mixed" or args.store_gb or args.packs:
-            raise ValueError("Nemotron uses NVIDIA mixed precision and has no persistent KV packs")
         layout = os.getenv("SPARKSCORE_LAYOUT") or serve["default_layout"]
+        if not args.precision and layout == "throughput":
+            precision = serve["throughput_precision"]
+        if precision not in ("mixed", "w4a4") or args.store_gb or args.store_disk_gb or args.packs:
+            raise ValueError("Nemotron uses NVIDIA mixed precision or W4A4 and has no persistent KV packs")
         if layout not in ("accuracy", "throughput"):
             raise ValueError("SPARKSCORE_LAYOUT must be accuracy or throughput")
         path = resolve_pack_dir(args, precision)
+        if path == args.model and args.precision:
+            with open(os.path.join(path, "sparkle.json")) as f:
+                declared = json.load(f).get("precision", "mixed")
+            if declared != precision:
+                raise ValueError(f"requested {precision}, prepacked model uses {declared}")
         pack = None if path == args.model else [
             sys.executable, os.path.join(HERE, "pack_nemotron.py"), "--model-dir", args.model, "--out-dir", path]
+        if pack and precision == "w4a4":
+            pack.append("--all-fp4")
         command = [sys.executable, "-m", "tools.sparkscore.nemotron", "--model", path,
-                   "--port", str(args.port), "--layout", layout]
+                   "--host", "0.0.0.0", "--port", str(args.port), "--layout", layout]
         if args.knowledge_dir and os.path.isdir(args.knowledge_dir):
             command += ["--knowledge-dir", args.knowledge_dir]
         return {}, pack, command
@@ -123,7 +133,7 @@ def main():
     ap.add_argument("--pack-dir", default=os.environ.get("SPARKSCORE_PACK_DIR", "/packs"),
                     help="writable cache directory for packed Glitter .glit bundles")
     ap.add_argument("--port", type=int, default=8015)
-    ap.add_argument("--precision", choices=PRECISIONS, default=os.environ.get("SPARKSCORE_PRECISION") or None)
+    ap.add_argument("--precision", choices=(*PRECISIONS, "mixed"), default=os.environ.get("SPARKSCORE_PRECISION") or None)
     ap.add_argument(
         "--packs",
         type=int,

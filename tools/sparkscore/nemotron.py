@@ -101,9 +101,12 @@ class Backend:
     name = "Glitter SM121 mixed NVFP4/FP8"
 
     def __init__(self, path):
+        if json.loads((path / "sparkle.json").read_text()).get("precision") == "w4a4":
+            self.name = "Glitter SM121 W4A4"
         self.pending = deque()
         self.ready = threading.Condition()
-        self.lib = ct.CDLL("/usr/local/lib/glitter/sparkles/libglitter_sparkle_sparkscore.so")
+        plugins = Path(os.getenv("GLITTER_SPARKLE_PATH", "/usr/local/lib/glitter/sparkles"))
+        self.lib = ct.CDLL(str(plugins / "libglitter_sparkle_sparkscore.so"))
         self.lib.nemotron_load.argtypes = [ct.c_char_p]
         self.lib.nemotron_load.restype = ct.c_char_p
         self.lib.nemotron_score.argtypes = [ct.POINTER(ct.c_uint32), ct.c_int, ct.c_int,
@@ -199,6 +202,7 @@ class Service(server.Service):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", required=True, type=Path)
+    parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8015)
     parser.add_argument("--layout", choices=["accuracy", "throughput"], default="accuracy")
     parser.add_argument("--knowledge-dir", type=Path)
@@ -208,7 +212,7 @@ def main():
     service = Service(Renderer(args.model, args.layout, cfg.per_request_context), Backend(args.model), cfg)
     if args.knowledge_dir:
         service.library.load(directory=str(args.knowledge_dir))
-    server.serve(service, "0.0.0.0", args.port, quiet=True)
+    server.serve(service, args.host, args.port, quiet=True)
     threading.Event().wait()
 
 

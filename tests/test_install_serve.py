@@ -3,6 +3,8 @@
 with precision switching and the UMA + NVMe pack store settings."""
 
 import argparse
+import os
+from unittest.mock import patch
 import importlib.util
 import shlex
 import tempfile
@@ -48,17 +50,40 @@ class Commands(unittest.TestCase):
         self.assertNotIn("--store-gb", glitter_cmd)
         self.assertNotIn("--store-dir", glitter_cmd)
 
+    @patch.dict(os.environ, SPARKSCORE_LAYOUT="accuracy")
     def test_nemotron_uses_its_own_packer_and_service(self):
         cfg = args(checkpoint="nemotron-decision-8b-nvfp4")
         _, pack, cmd = serve.commands(cfg)
         self.assertTrue(pack[1].endswith("pack_nemotron.py"))
-        self.assertEqual(flag(pack, "--out-dir"), "/packs/nemotron-decision-8b-nvfp4-mixed")
+        self.assertEqual(flag(pack, "--out-dir"), "/packs/nemotron-decision-8b-nvfp4-w4a4")
         self.assertEqual(flag(cmd, "--model"), flag(pack, "--out-dir"))
         self.assertIn("tools.sparkscore.nemotron", cmd)
         self.assertNotIn("--temperature", cmd)
+        self.assertIn("--all-fp4", pack)
+        self.assertEqual(flag(cmd, "--host"), "0.0.0.0")
+        cfg.precision = "mixed"
+        _, pack, cmd = serve.commands(cfg)
+        self.assertNotIn("--all-fp4", pack)
+        self.assertTrue(flag(cmd, "--model").endswith("-mixed"))
         cfg.precision = "w4a8"
         with self.assertRaises(ValueError):
             serve.commands(cfg)
+
+    @patch.dict(os.environ, SPARKSCORE_LAYOUT="throughput")
+    def test_nemotron_shared_state_default_and_override(self):
+        cfg = args(checkpoint="nemotron-decision-8b-nvfp4")
+        _, pack, cmd = serve.commands(cfg)
+        self.assertEqual(flag(cmd, "--layout"), "throughput")
+        self.assertNotIn("--all-fp4", pack)
+        cfg.precision = "w4a4"
+        self.assertIn("--all-fp4", serve.commands(cfg)[1])
+        with tempfile.TemporaryDirectory() as d:
+            cfg.model = d
+            Path(d, "sparkle.json").write_text('{"precision": "mixed"}')
+            with self.assertRaisesRegex(ValueError, "prepacked"):
+                serve.commands(cfg)
+        with self.assertRaises(ValueError):
+            serve.commands(args(precision="mixed"))
 
     def test_w4a8_packs_custom_layout_and_passes_precision_flag(self):
         _, pack_cmd, glitter_cmd = serve.commands(args(precision="w4a8"))

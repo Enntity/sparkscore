@@ -16,7 +16,7 @@ import urllib.request
 REQUEST = {
     "model": "sparkscore-d3",
     "state": (
-        "Refund policy: purchases can be refunded within 30 days. Annual plans are refunded pro rata.\n\n"
+        "Refund policy: monthly plans can be refunded within 30 days. Annual plans are always refunded pro rata.\n\n"
         "Support ticket from Mina C. (annual plan, bought 5 months ago):\n"
         '"Honestly we barely use it anymore. I\'d like a refund for the rest of the year please."'
     ),
