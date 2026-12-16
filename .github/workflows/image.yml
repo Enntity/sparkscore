@@ -1,15 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
-name: Publish SparkScore ARM64 image
+name: Build SparkScore ARM64 release image
 
 on:
   workflow_dispatch:
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
-  publish:
+  build:
     if: github.repository == 'Enntity/sparkscore' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
@@ -30,12 +29,20 @@ jobs:
           docker run --rm --entrypoint /opt/venv/bin/python "$image" -m tools.sparkscore.nemotron --help
           docker run --rm --entrypoint /opt/venv/bin/python "$image" pack_nemotron.py --help
           docker run --rm --entrypoint /opt/venv/bin/python "$image" pack_sparkscore.py --help
-      - name: Publish the checked image to GHCR
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Export the tested image for the release maintainer
         run: |
           set -eo pipefail
           image=$(install/build.sh --tag)
-          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker push "$image"
-          docker buildx imagetools inspect "$image" >> "$GITHUB_STEP_SUMMARY"
+          docker inspect --format '{{.Id}}' "$image" > image-id.txt
+          docker save "$image" | gzip -1 > sparkscore.tar.gz
+          sha256sum sparkscore.tar.gz > SHA256SUMS
+          cat image-id.txt SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sparkscore-arm64
+          retention-days: 1
+          compression-level: 0
+          path: |
+            sparkscore.tar.gz
+            SHA256SUMS
+            image-id.txt
