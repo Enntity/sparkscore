@@ -1,12 +1,11 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Nemotron 3.5 Decision 8B
 
-Experimental text support for the [NVIDIA mixed NVFP4/FP8 checkpoint](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4/tree/ef1a265d1bb1cf78685ef48cf249a9e3e0b28535).
+Text support for the [NVIDIA mixed NVFP4/FP8 checkpoint](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4/tree/ef1a265d1bb1cf78685ef48cf249a9e3e0b28535).
 The CUDA plugin was tested on an RTX Spark N1X with 48 SMs. See the
 [paired N1X measurements](../results/2026-12-15-nemotron-n1x/RESULT.md)
 for quality, latency, power, and limits. D3-Ultra remains the default model.
-These numbers apply to the native plugin on N1X. A DGX Spark run with
-this checkpoint and an end-to-end container test are still outstanding.
+These numbers apply to the native plugin on N1X. We have yet to measure this checkpoint on DGX Spark or run a full GPU test inside the release container.
 
 ```bash
 # Accuracy with W4A4 projections

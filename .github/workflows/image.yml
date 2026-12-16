@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Publish SparkScore ARM64 image
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    if: github.repository == 'Enntity/sparkscore' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build the image with the installer's source tag
+        run: install/build.sh
+      - name: Verify both entry points without a GPU
+        run: |
+          set -eo pipefail
+          image=$(install/build.sh --tag)
+          docker run --rm "$image" --print | grep -F 'glitter serve-sparkscore'
+          nem=nemotron-decision-8b-nvfp4
+          docker run --rm "$image" --checkpoint "$nem" --print | grep -F "$nem-w4a4 --all-fp4"
+          docker run --rm -e SPARKSCORE_LAYOUT=throughput "$image" --checkpoint "$nem" --print | grep -F "$nem-mixed"
+          docker run --rm --entrypoint /opt/venv/bin/python "$image" -m tools.sparkscore.nemotron --help
+          docker run --rm --entrypoint /opt/venv/bin/python "$image" pack_nemotron.py --help
+          docker run --rm --entrypoint /opt/venv/bin/python "$image" pack_sparkscore.py --help
+      - name: Publish the checked image to GHCR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eo pipefail
+          image=$(install/build.sh --tag)
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$image"
+          docker buildx imagetools inspect "$image" >> "$GITHUB_STEP_SUMMARY"

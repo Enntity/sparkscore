@@ -56,6 +56,8 @@ case $MODEL in
     if [[ -z $PRECISION ]]; then
       if [[ $LAYOUT == throughput ]]; then PRECISION=mixed; else PRECISION=w4a4; fi
     fi
+    [[ ${PACKS:-1} == 0 || ${PACKS:-1} == 1 ]] || { echo 'Nemotron takes PACKS=0 or 1' >&2; exit 2; }
+    [[ -z ${STORE_DIR:-} && ${STORE_GB:-0} == 0 ]] || { echo 'Remove D3 store settings for Nemotron' >&2; exit 2; }
     checkpoint=nemotron-decision-8b-nvfp4
     model=$MODEL_ROOT/$checkpoint
     pack_key=$checkpoint-$PRECISION
@@ -113,7 +115,7 @@ case ${1:-up} in
   build) build ;;
   convert) convert ;;
   serve) serve ;;
-  smoke) smoke ;;
+  smoke) model_id=sparkscore-latest; smoke ;;
   stop) docker rm -f "$NAME" >/dev/null 2>&1 && say stopped || true ;;
   status) docker ps -a --filter "name=^$NAME\$" --format '{{.Names}}  {{.Status}}  {{.Image}}'
           docker exec "$NAME" python3 -c 'import json; m=json.load(open("/opt/sparkscore/glitter-source.json")); print("engine:", m["repository"], m["branch"], m["commit"])' 2>/dev/null || true

@@ -3,28 +3,39 @@
 
 # SparkScore
 
-**Typed, calibrated decisions on one NVIDIA DGX Spark.** Send a state and a
-set of typed questions. Each question is yes/no (`noul`), one of named options
-(`choice`) or an ordinal level (`score`). You get back one probability
-distribution per question, from one forward pass of the engine. Nothing is
-generated, so there is nothing to parse and nothing to hallucinate.
+**Run D3-Ultra 27B or NVIDIA Nemotron 3.5 Decision 8B locally.** Send a
+state and a set of questions. SparkScore returns probabilities for yes/no
+decisions (`noul`), named options (`choice`) and ordered levels (`score`).
+Both models use the [Glitter](https://github.com/Enntity/glitter) CUDA SM121
+engine and the same Jev-compatible API. Use `sparkscore-latest` for the
+active model.
 
-SparkScore serves [d3-ultra](https://huggingface.co/vllm-sr/d3-ultra) (27B, by
-the vLLM Semantic Router team) quantized to NVFP4, on the native
-[Glitter](https://github.com/Enntity/glitter) C++20/CUDA SM121 inference engine
-(building on SM121 GDN and paged-attention kernel work from
-[Atlas](https://github.com/Atlas-Inf/atlas)). The API has the
-shape of TypeSafe's Jev decision API, and it accepts the model name
-`jev-latest`, so a Jev client needs only a new base URL. It runs on your own hardware, so the data you score stays
-on the box.
+- **D3-Ultra** is the default. Use it for images, calibrated probabilities
+  and multiple resident knowledge packs.
+- **[Nemotron Decision](docs/NEMOTRON.md)** is the new text-only option.
+  Use `./start.sh --model nemotron` for single questions or add
+  `--layout throughput` for several questions about one state.
 
 <p align="center"><img src="docs/assets/demo-inbox.gif" alt="Support tickets routed live on Glitter: team, urgency, refund under the policy and needs-a-human, ~160 ms per ticket on one DGX Spark" width="80%"></p>
 
-**Experimental text model.** Run `./start.sh --model nemotron` for
-[NVIDIA Nemotron 3.5 Decision 8B](docs/NEMOTRON.md). For multiple questions on
-one state, add `--layout throughput`. The [paired RTX Spark N1X tests](results/2026-12-15-nemotron-n1x/RESULT.md)
-cover both layouts and precisions, D3-Ultra, and the text demos. The DGX
-Spark measurements below refer to D3-Ultra and earlier baselines.
+## D3-Ultra vs Nemotron on one RTX Spark N1X
+
+**3.05× faster at the median with the same public JevBench score.**
+We ran the same 231 items on one laptop, with one model loaded at a time.
+Throughput mode also finished the six text demos **1.88× to 3.31× faster**.
+
+| Model | Correct | Median | p95 | Brier ↓ |
+|---|---:|---:|---:|---:|
+| D3-Ultra W4A4 | 210/231 | 108.0 ms | 858.7 ms | **0.119** |
+| Nemotron throughput, mixed FP8/NVFP4 | 210/231 | 35.4 ms | 321.8 ms | 0.147 |
+| Nemotron accuracy, W4A4 | 211/231 | **31.7 ms** | **283.1 ms** | 0.124 |
+
+The tied models each got ten items right that the other missed. D3-Ultra
+gave better probability estimates. Both passed all 36 labeled handbook
+checks with a warm knowledge pack. See the [paired runs, methods and
+limits](results/2026-12-15-nemotron-n1x/RESULT.md) and [demo timings](results/2026-12-15-nemotron-n1x/paired.csv).
+These measurements used the native plugin on N1X. The DGX Spark numbers
+below come from a separate run.
 
 ## Results on one DGX Spark
 
@@ -75,16 +86,30 @@ That is the model's placement, not a SparkScore measurement.
 ## Quickstart
 
 You need one DGX Spark (GB10, DGX OS with Docker and the NVIDIA Container
-Toolkit), about 45 GB of free disk and an internet connection for the first
-run.
+Toolkit) and internet access for the first run. Allow about 45 GB for D3.
+Nemotron uses about 14 GB for one checkpoint and pack, plus image space.
 
 ```bash
 git clone https://github.com/Enntity/sparkscore.git
 cd sparkscore
-./start.sh
 ```
 
-The first run downloads the image and 22 GB of weights and performs a one-time
+Choose one command. Starting a model replaces the current SparkScore container.
+
+```bash
+./start.sh                                      # D3-Ultra, text and images
+./start.sh --model nemotron                     # Text, accuracy layout
+./start.sh --model nemotron --layout throughput # Text, shared state
+```
+
+Nemotron downloads the pinned [NVIDIA checkpoint](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4),
+[verifies each file](install/nemotron-decision-8b-nvfp4.sha256) and caches
+the packed weights. See the [model guide](docs/NEMOTRON.md) for precision
+options, knowledge packs and memory requirements.
+
+### D3-Ultra startup
+
+The first D3 run downloads the image and 22 GB of weights and performs a one-time
 2.5-minute `.glit` pack cached in `~/models/sparkscore/.glitter-packs`. Every
 subsequent `./start.sh` boots and serves in **about 1.4 seconds**.
 
@@ -105,11 +130,13 @@ downloads d3-ultra and the ModelOpt format reference at pinned revisions and
 converts d3-ultra to NVFP4 (about 96 GB of disk, 15 minutes). The conversion is
 deterministic, so the result matches the published weights byte for byte.
 
-Then ask it something:
+### Ask either model a question
+
+The example response below is from D3-Ultra.
 
 ```bash
 curl -s http://127.0.0.1:8015/v1/systemone -H 'content-type: application/json' -d '{
-  "model": "sparkscore-d3",
+  "model": "sparkscore-latest",
   "state": "Refund policy: refunds within 30 days; annual plans are refunded pro rata.\n\nTicket from Mina (annual plan, bought 5 months ago): \"We barely use it anymore. I would like a refund for the rest of the year.\"",
   "questions": {
     "team":    {"type": "choice", "instructions": "Which team should handle this?",
@@ -171,8 +198,10 @@ The same `serve.py` also serves:
 
 ## Knowledge packs
 
-Most decisions depend on your own rules: a routing policy, a refund policy, a support handbook. Give
-SparkScore the document once and every request follows it, at almost the cost of a request without it.
+Register a policy or handbook once, then send its name with each ticket.
+[Nemotron keeps one document resident](docs/NEMOTRON.md#knowledge-packs)
+for string states. A different document replaces it. D3 holds eight by
+default. The measurements below are for D3 on DGX Spark.
 
 ```bash
 # Register a document by name (or put it in KNOWLEDGE_DIR before ./start.sh).
@@ -181,7 +210,7 @@ curl -s -X PUT http://127.0.0.1:8015/v1/knowledge/acme-handbook \
 
 # Use it by name.
 curl -s http://127.0.0.1:8015/v1/systemone -H 'content-type: application/json' -d '{
-  "model": "sparkscore-d3",
+  "model": "sparkscore-latest",
   "knowledge_name": "acme-handbook",
   "state": "Ticket from Diego at Ferro (customer tier: Kestrel): \"Please switch our Helios payment method to bank transfer.\"",
   "questions": {"team": {"type": "choice", "instructions": "Which team should handle this ticket?",
@@ -189,7 +218,7 @@ curl -s http://127.0.0.1:8015/v1/systemone -H 'content-type: application/json' -
 }'
 ```
 
-The engine encodes the document once, as a **knowledge pack**: its attention keys and its recurrent state. Every
+D3 encodes the document once as a **knowledge pack** with its attention keys and its recurrent state. Every
 request on it reads that state in place and never recomputes the document. A request can also send the text
 itself as `"knowledge"`; the pack is built on first use and held for later requests.
 
@@ -208,12 +237,12 @@ research behind the feature is in [docs/paperlets/knowledge-packs.md](docs/paper
 
 Details:
 - **API:** `knowledge`, `knowledge_name` and `/v1/knowledge` are in [docs/API.md](docs/API.md#knowledge).
-- **Packs held:** Glitter holds up to 8 packs in UMA pinned memory by default (`PACKS` changes it;
+- **D3 capacity.** Glitter holds up to 8 packs in UMA pinned memory by default (`PACKS` changes it;
   `STORE_GB` switches to byte-budgeted mode with optional NVMe spillover) and evicts the least recently used first.
 
 ## Images
 
-d3-ultra reads images. Send them as base64 data URLs in `images`, the way d3-ultra's own server takes them, and
+Only D3-Ultra accepts images. Send them as base64 data URLs in `images`, the way d3-ultra's own server takes them, and
 every question in the request reads the same encoding:
 
 ```bash
@@ -350,14 +379,15 @@ native 27-layer ViT encoder.
 
 ## Credits and license
 
-- **Model.** d3-ultra is by the vLLM Semantic Router team (Apache-2.0). Its
+- **Nemotron 3.5 Decision 8B.** NVIDIA supplies the [weights and terms](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4/tree/ef1a265d1bb1cf78685ef48cf249a9e3e0b28535) under OpenMDW-1.1.
+- **D3-Ultra.** [d3-ultra](https://huggingface.co/vllm-sr/d3-ultra) is by the vLLM Semantic Router team (Apache-2.0). Its
   NVFP4 format follows NVIDIA ModelOpt through the
   `a2genesis/Qwen3.8-27B-NVFP4` reference (Apache-2.0).
-- **Engine.** Glitter (`Enntity/glitter`) is Apache-2.0.
+- **Engine.** Glitter (`Enntity/glitter`) is Apache-2.0. The SM121 GDN and
+  paged attention kernels build on work from [Atlas](https://github.com/Atlas-Inf/atlas).
 - **API shape.** It follows TypeSafe's Jev API.
 - **Benchmarks.** JevBench, the Decision Index and kev-suites are by their
   respective authors; see [docs/COMPETITORS.md](docs/COMPETITORS.md).
 
 SparkScore's code is licensed under Apache-2.0 ([LICENSE](LICENSE),
-[NOTICE](NOTICE)). The converted weights you produce stay under the model's
-Apache-2.0 license.
+[NOTICE](NOTICE)). Each model keeps its own license.

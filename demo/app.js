@@ -110,7 +110,7 @@ async function caption(main, sub = "", hold = 3400) {
 function title(t) { document.getElementById("sceneTitle").textContent = t; }
 function done() { window.__demoDone = true; }
 
-let nemotron = false;
+let nemotron = false, nemotronPrecision = "";
 async function health() {
   const chip = document.getElementById("live");
   try {
@@ -120,7 +120,11 @@ async function health() {
     if (r.ok) {
       const info = await (await fetch("/v1/models")).json();
       nemotron = info.models[0].name === "sparkscore-nemotron";
-      if (nemotron) document.querySelector(".chips .chip").textContent = "Nemotron 3.5 Decision 8B · FP8/NVFP4";
+      if (nemotron) {
+        nemotronPrecision = info.models[0].description.includes("W4A4") ? "W4A4" : "FP8/NVFP4";
+        document.querySelector(".chips .chip").textContent = `Nemotron 3.5 Decision 8B · ${nemotronPrecision}`;
+        document.querySelector(".chips .chip:nth-child(2)").textContent = "Glitter · CUDA SM121";
+      }
     }
   } catch {
     chip.classList.add("down");
@@ -346,9 +350,9 @@ async function sceneInbox() {
   await fullSpeed(AUTO ? 11500 : Infinity, [
     [2400, () => caption("Calibrated probabilities, <b>not generated text</b>", "", 3000)],
     [5800, () => caption(`Every question in <b>one engine pass</b>`, `X-SparkScore-Passes: 1 on every ticket so far`, 3000)],
-    [9000, () => caption("Runs locally: <b>tickets never leave the box</b>", "one NVIDIA DGX Spark on a desk", 2500)],
+    [9000, () => caption("Runs locally: <b>tickets never leave the box</b>", "local GPU inference", 2500)],
   ]);
-  caption(`<b>${stats.decisions}</b> typed decisions · p50 <b>${ms0(stats.p(0.5))} ms</b> per ticket`, `${stats.server.length} tickets · 4 questions each · server time, one DGX Spark`, 0);
+  caption(`<b>${stats.decisions}</b> typed decisions · p50 <b>${ms0(stats.p(0.5))} ms</b> per ticket`, `${stats.server.length} tickets · 4 questions each · server time`, 0);
   await sleep(3600);
   done();
 }
@@ -737,7 +741,7 @@ async function sceneClaims() {
     await sleep(16);
   }
   const secs = (performance.now() - fastStart) / 1000;
-  caption(`<b>${fast.files} claim files</b>, <b>${fast.decisions} typed decisions</b> in ${secs.toFixed(1)} s`, `one engine pass per file · p50 ${ms0(Stats.pct(fast.server, 0.5))} ms per file · one DGX Spark`, 0);
+  caption(`<b>${fast.files} claim files</b>, <b>${fast.decisions} typed decisions</b> in ${secs.toFixed(1)} s`, `one engine pass per file · p50 ${ms0(Stats.pct(fast.server, 0.5))} ms per file`, 0);
   await sleep(4200);
   caption("Runs locally: <b>the files never leave the box</b>", document.querySelector(".chips .chip").textContent, 0);
   await sleep(3400);
@@ -852,19 +856,18 @@ async function scenePacks() {
   H.tok(inReq.tokens.toLocaleString("en-US"));
   await sleep(3800);
 
-  if (nemotron) {
-    caption("Handbook read with the ticket", "Nemotron recomputes the handbook for every ticket", 0);
-    await sleep(3500);
-    done();
-    return;
-  }
-
   // 4. A knowledge pack, built once.
-  caption("Or register it once as a <b>knowledge pack</b>", "PUT /v1/knowledge/acme-handbook · the engine keeps its attention keys and recurrent state", 0);
+  caption("Or register it once as a <b>knowledge pack</b>", "PUT /v1/knowledge/acme-handbook · future tickets reuse the encoded document", 0);
   const t0 = performance.now();
   const put = await fetch(`/v1/knowledge/${D.name}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) });
   const reg = await put.json();
   if (!put.ok) throw new Error(`knowledge ${put.status}: ${JSON.stringify(reg.detail)}`);
+  if (reg.pack === "off" || !reg.pack_tokens) {
+    caption("Knowledge packs are disabled", "Enable PACKS=1 to time a cached handbook.", 0);
+    await sleep(3500);
+    done();
+    return;
+  }
   const built = performance.now() - t0;
   $("#pb").innerHTML = `<b>KNOWLEDGE PACK</b> · ${reg.pack_tokens.toLocaleString("en-US")} tokens · ${reg.pack === "built" ? `built in ${(built / 1000).toFixed(1)} s, once` : "held by the engine"}`;
   hb.classList.add("packed");
@@ -878,15 +881,15 @@ async function scenePacks() {
   $("#timer").classList.remove("on");
   showTicket(hero, "Ticket");
   const first = await systemOne("packs", D.state(hero), D.questions, { knowledge_name: D.name });
-  showAnswers(hero, first);
-  H.ms(ms0(first.server), "ms"); H.n(1); H.rules(`${tally.ok}/${tally.n}`);
-  caption(`Same answers in <b>${ms0(first.server)} ms</b>, not ${(inReq.server / 1000).toFixed(1)} s`, "the handbook is read in place, never recomputed", 0);
+  showAnswers(hero, first, false);
+  H.ms(ms0(first.server), "ms"); H.n(0); H.rules("—");
+  caption(`<b>${ms0(first.server)} ms</b> with the pack · ${ms0(inReq.server)} ms with the full text`, "the handbook is read in place, never recomputed", 0);
   await sleep(3600);
   caption(`Now: as many tickets as fit in <b>${(inReq.server / 1000).toFixed(1)} s</b>, the time one took before`, "live, one request in flight", 0);
-  const budget = inReq.rt, start = performance.now(), times = [first.server];
+  const budget = inReq.rt, start = performance.now(), times = [];
   let i = 0;
   timer(true);
-  while (performance.now() - start < budget) {
+  while (!times.length || performance.now() - start < budget) {
     const t = D.stream[i++ % D.stream.length];
     const r = await systemOne("packs", D.state(t), D.questions, { knowledge_name: D.name });
     showTicket(t, "Ticket");
@@ -896,16 +899,17 @@ async function scenePacks() {
     await sleep(16);
   }
   timer(false);
+  const elapsed = performance.now() - start;
   const p50 = Stats.pct(times, 0.5);
   const lane = (cls, name, how, per, n, ok, of) => `<div class="rlane ${cls}"><div class="lname">${name}</div><div class="lhow">${how}</div>
-    <div class="lbig">${per}<small>per ticket</small></div><div class="lstat"><b>${n}</b> ticket${n === 1 ? "" : "s"} in ${(inReq.server / 1000).toFixed(1)} s</div>
+    <div class="lbig">${per}<small>per ticket</small></div><div class="lstat"><b>${n}</b> ticket${n === 1 ? "" : "s"} in ${((cls === "rtoday" ? inReq.rt : elapsed) / 1000).toFixed(1)} s</div>
     <div class="lstat"><b>${ok}/${of}</b> house rules followed</div></div>`;
-  const race = el("div", "panel race", `<div class="eyebrow">Same tickets · same engine · same DGX Spark</div><div class="rlanes">
+  const race = el("div", "panel race", `<div class="eyebrow">One handbook · live ticket timings</div><div class="rlanes">
     ${lane("rtoday", "Today", "handbook in every request", `${(inReq.server / 1000).toFixed(2)} s`, 1, todayOk, hero.rules.length)}
     ${lane("rours", "Knowledge pack", "handbook read once", `${ms0(p50)} ms`, tally.tickets, tally.ok, tally.n)}</div>`);
   root.append(race);
   await sleep(50); race.classList.add("on");
-  caption(`<b>${Math.round(inReq.server / p50)}× faster</b> per ticket, with the same house rules followed`, `12K-token handbook · p50 ${ms0(p50)} ms on a pack vs ${ms0(inReq.server)} ms in the request`, 0);
+  caption(`<b>${(inReq.server / p50).toFixed(1)}×</b> per ticket · ${tally.ok}/${tally.n} rule checks passed`, `${reg.pack_tokens.toLocaleString("en-US")} tokens · p50 ${ms0(p50)} ms on a pack vs ${ms0(inReq.server)} ms in the request`, 0);
   await sleep(6400);
   caption("<b>Knowledge packs</b>: your rulebook, read once", "knowledge_name in /v1/systemone · Glitter pack store", 0);
   await sleep(3600);
@@ -944,7 +948,7 @@ function sceneHome() {
     <a href="?scene=guard"><em>02</em><b>Agent Guardrail</b><span>An agent's tool calls checked against a written policy before they run.</span></a>
     <a href="?scene=typing"><em>03</em><b>Live as you type</b><span>A draft reply reviewed on every keystroke burst, one request in flight.</span></a>
     <a href="?scene=claims"><em>04</em><b>Many questions, one pass</b><span>Twelve typed decisions about one insurance claim in a single request.</span></a>
-    <a href="?scene=packs"><em>05</em><b>${nemotron ? "Handbook" : "Knowledge packs"}</b><span>${nemotron ? "Read a ticket alongside the support handbook and check its house rules." : "Register the handbook once and reuse its knowledge pack."}</span></a>
+    <a href="?scene=packs"><em>05</em><b>Knowledge packs</b><span>Register the handbook once and reuse its knowledge pack.</span></a>
   </div>`;
 }
 
@@ -954,9 +958,9 @@ const SCENES = { inbox: sceneInbox, guard: sceneGuard, typing: sceneTyping, clai
   await health();
   if (nemotron) {
     CARDS.intro = CARDS.outro = { kicker: "SparkScore", h1: "Nemotron 3.5 Decision",
-      h2: "8B · FP8/NVFP4", facts: ["Typed decisions", "Local inference on one DGX Spark"] };
+      h2: `8B · ${nemotronPrecision}`, facts: ["Typed decisions", "Local inference with Glitter"] };
     CARDS.s5 = CARDS.packs = { kicker: "05", h1: "Support handbook",
-      h2: "Check the house rules", facts: ["Full document in each request"] };
+      h2: "Check the house rules", facts: ["Register once", "Reuse the pack on each ticket"] };
   }
   window.__ready = true;
   if (AUTO) await sleep(Number(P.get("lead") || 600));

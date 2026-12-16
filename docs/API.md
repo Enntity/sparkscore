@@ -1,19 +1,19 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # API reference
 
-SparkScore's HTTP API is served natively by Glitter (`glitter serve-sparkscore`),
-with a reference Python implementation in `tools/sparkscore/server.py`. Each
-request is rendered with the model's `d3-ultra` prompt template, scored in one
-forward pass on SM121, and mapped to calibrated typed answers in-process with
-zero proxy hop. This page describes the setup that `./start.sh` serves:
+The default address is `http://127.0.0.1:8015` (set `PORT` and `BIND` to change it).
+One model is active at a time. `sparkscore-latest` and `jev-latest` resolve
+to the active model. Send `GET /v1/models` to discover it.
 
-- **Address:** `http://127.0.0.1:8015` (`PORT`, `BIND`).
-- **Model names:** `sparkscore-d3`, with the aliases `sparkscore-latest` and
-  `jev-latest`.
-- **Engine:** Glitter (`glitter serve-sparkscore`), `d3-ultra` layout.
-- **Readout temperatures:** `choice=1.636,noul=2.366,score=1.588`.
+| Launch option | Model ID | Input | Readout temperature |
+|---|---|---|---|
+| Default | `sparkscore-d3` | Text, JSON and images | choice 1.636, noul 2.366, score 1.588 |
+| `--model nemotron` | `sparkscore-nemotron` | Text and JSON | 1 for all types |
 
-The serve block in `install/checkpoints.json` sets these.
+D3 runs the Glitter HTTP server. [Nemotron](NEMOTRON.md) uses the Python
+HTTP harness and the native CUDA plugin in one process. It reports zero
+image capacity and rejects image requests with HTTP 422. Both support named
+documents. Examples below show D3 unless otherwise indicated.
 
 ## Compatibility with TypeSafe's Jev API
 
@@ -33,7 +33,7 @@ TypeSafe's hosted service. The differences that the code documents:
 | Images | `images`, d3-ultra's own field: base64 data URLs every question reads (see [Images](#images)). TypeSafe's `assets` and `box` questions are refused with 422. |
 | d3-ultra's own rules | A `choice` with an empty option key, and a `score` whose level texts are empty or repeated, are refused with 422. |
 | `zstd` bodies | Accepted only when the harness runs on Python 3.14 or later. The container's Python is older, so it answers 415; use `gzip`. |
-| `model` in the response | Always `sparkscore-d3`, even when the request names an alias. |
+| `model` in the response | The active model ID, even when the request names an alias. |
 | Extra headers | `Server-Timing`, `X-SparkScore-Passes` and `X-SparkScore-Prefix-Tokens`; with `knowledge` or `images` on packs, also `X-SparkScore-Pack-Tokens` and a `pack` entry in `Server-Timing`. |
 | `knowledge`, `knowledge_name`, `/v1/knowledge` | Extensions. They are not part of TypeSafe's API. |
 
@@ -92,7 +92,7 @@ values are recorded in every run manifest under
 
 | Field | Required | Type | Meaning |
 |---|---|---|---|
-| `model` | yes | string | `sparkscore-d3`, `sparkscore-latest` or `jev-latest`. |
+| `model` | yes | string | The active model ID, `sparkscore-latest` or `jev-latest`. |
 | `state` | yes | string, object or array | The data the questions are about. A string is shown verbatim, anything else as JSON. An empty string is shown as `(empty)`. |
 | `questions` | yes | object, at least 1 entry | Question name to question. Answers come back under the same names, in the same order. |
 | `assets` | no | must be absent or `null` | TypeSafe's image field is refused: send `images`. |
@@ -131,6 +131,10 @@ a `score` with one level gets probability 1 for that option, as TypeSafe
 does. If no question in a request needs the model, the GPU engine is not called.
 
 ### Knowledge
+
+Nemotron can keep one document resident for requests with string states.
+See [Nemotron knowledge packs](NEMOTRON.md#knowledge-packs) for cache
+semantics. The D3-specific store options below apply to D3-Ultra.
 
 `knowledge` puts text after d3-ultra's system prompt, ahead of the state, and the answers follow it. Typical
 uses are routing rules, policies and catalogs that every request on a domain shares.
@@ -419,7 +423,7 @@ checks it against d3's code.
 Both counts include d3's system prompt and the header. A longer request is
 refused with the 400 `max_tokens_exceeded` above, never truncated.
 
-### Engine limits
+### D3-Ultra engine limits
 
 Glitter adds limits of its own (`install/glitter-source.json`):
 

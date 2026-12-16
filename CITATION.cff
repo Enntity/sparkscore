@@ -1,9 +1,10 @@
 cff-version: 1.2.0
-message: "If you use SparkScore, please cite it as below, and cite d3-ultra (vLLM Semantic Router team) for the model."
-title: "SparkScore: typed, calibrated decisions on one DGX Spark"
+message: "If you use SparkScore, please cite it as below, and cite the model you use (D3-Ultra by the vLLM Semantic Router team or Nemotron 3.5 Decision 8B by NVIDIA)."
+title: "SparkScore: local typed decisions with D3-Ultra and Nemotron"
 authors:
   - name: "Enntity Labs"
 repository-code: "https://github.com/Enntity/sparkscore"
 license: Apache-2.0
-date-released: 2026-11-07
+version: "2026.12.15"
+date-released: 2026-12-15
 keywords: [decision model, calibration, NVFP4, DGX Spark, Glitter, Jev]
