@@ -11,6 +11,7 @@ earlier one, and this index says which is current.
 
 | Result | What it measured | Status |
 |---|---|---|
+| [2026-12-15-nemotron-n1x](2026-12-15-nemotron-n1x/RESULT.md) | Native N1X comparison of D3-Ultra and four Nemotron Decision 8B variants, public JevBench, text demos, GPU profiles and power | Current for N1X |
 | [2026-12-15-nemotron-reference](2026-12-15-nemotron-reference/RESULT.md) | NVIDIA BF16 decision probabilities on Metal, both layouts | Reference only. Spark qualification pending. |
 | [2026-12-01-glitter-engine](2026-12-01-glitter-engine/RESULT.md) | Native Glitter SM121 engine (`glitter serve-sparkscore`): JevBench ×3 (W4A4 All4 & W4A8), kev ×3, 49-q BF16 oracle, engine sweeps, concurrency `K=1..16`, knowledge packs to 12K, native ViT vision sweep & NVMe spillover | **Current**: the pinned Glitter engine |
 | [2026-11-18-image-scoring](2026-11-18-image-scoring/README.md) | Image scoring on Atlas: synthetic 40-q & COCO 144-q gates, vision timing, merged image passes | Superseded by Glitter (kept as Atlas image baseline) |

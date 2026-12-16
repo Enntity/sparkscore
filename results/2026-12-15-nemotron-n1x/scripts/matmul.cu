@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <cstdio>
+#include <cstdlib>
+#include <cublas_v2.h>
+#include <cuda_bf16.h>
+#define SAFE(e) do { int rc=(int)(e); if (rc) {fprintf(stderr,"%s failed %d\n", #e, rc);return 1;} }while(0)
+int main(int argc,char**argv) {
+  constexpr int n=8192;
+  int seconds=argc>1?atoi(argv[1]):18;
+  if(seconds<1||seconds>90) return 2;
+  __nv_bfloat16 *x,*y,*z;
+  size_t len=2ull*n*n;
+  SAFE(cudaMalloc(&x,len)); SAFE(cudaMalloc(&y,len)); SAFE(cudaMalloc(&z,len));
+  SAFE(cudaMemset(x,0x3d,len)); SAFE(cudaMemset(y,0x3e,len));
+  cublasHandle_t h;SAFE(cublasCreate(&h)); float one=1,zero=0;
+  cudaEvent_t start,stop; SAFE(cudaEventCreate(&start)); SAFE(cudaEventCreate(&stop));
+  float elapsed=0;
+  for(int i=0;i<10000&&elapsed<seconds*1000;i++){
+    SAFE(cudaEventRecord(start));
+    for(int j=0;j<16;j++) {
+      SAFE(cublasGemmEx(h,CUBLAS_OP_T,CUBLAS_OP_N,n,n,n,&one,x,CUDA_R_16BF,n,y,CUDA_R_16BF,n,&zero,z,CUDA_R_16BF,n,CUBLAS_COMPUTE_32F,CUBLAS_GEMM_DEFAULT_TENSOR_OP));
+    }
+    SAFE(cudaEventRecord(stop)); SAFE(cudaEventSynchronize(stop));
+    float ms; SAFE(cudaEventElapsedTime(&ms,start,stop)); elapsed+=ms;
+    printf("%.3f,%.2f\n",elapsed/1000,32.*n*n*n/ms/1.e9);fflush(stdout);
+  }
+}
