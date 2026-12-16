@@ -18,6 +18,7 @@
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <vector>
 
 namespace glitter::sparkscore {
 void nemotron_attention(const void*, const void*, const void*, void*, const int*, const int*,
@@ -165,7 +166,7 @@ struct Projection {
   float act, scale;
   void run(int m, void* x, void* xs, B* y, cudaStream_t stream) const {
     const auto* one = static_cast<const float*>(sf);
-    const int group = m <= 128 ? 1 : m <= 320 ? 2 : m <= 640 ? 3 : 4;
+    const int group = m <= 128 ? 1 : m <= 256 ? 2 : m <= 320 ? 3 : m <= 640 ? 4 : 5;
     bool ok = fp4 ? launch_cublaslt_nvfp4_gemm(x, xs, w, sf, act * scale, y, m, n, k, stream, group)
                   : launch_cublaslt_fp8_gemm(x, w, one, one, act * scale, y, m, n, k, stream, group);
     if (!ok) throw std::runtime_error("Nemotron cuBLASLt failed: " + std::to_string(m) + "x" +
@@ -212,8 +213,14 @@ struct Engine {
   B *embed{}, *final_norm{}, *hidden{}, *q{}, *k{}, *v{}, *tmp{}, *attn{};
   unsigned char *x{}, *xs{};
   std::array<Layer, 34> layers{};
+  // One resident document. K/V of the document stay in the first rows of
+  // each layer. A ticket writes only the remaining rows. Q and attention
+  // are scratch space and use the same physical row numbers as the K/V.
+  B* cache{};
+  std::vector<U> cached;
   ~Engine() {
     if (stream) cudaStreamDestroy(stream);
+    if (cache) cudaFree(cache);
     if (workspace) cudaFree(workspace);
     if (slab) cudaFree(slab);
     if (host) cudaFreeHost(host);
@@ -254,7 +261,7 @@ struct Engine {
     }
     // A single high-water workspace. All sizes are multiples of 256 bytes.
     constexpr size_t bytes = size_t(Capacity) * (2 * (3 * H + 2 * KV + 2 * I) + I + I / 16 +
-                                                 64 * sizeof(float2)) + Pairs * 4 + sizeof(Read);
+                                                 64 * sizeof(float2)) + Pairs * 4 + sizeof(Read) + 15 * H * sizeof(B);
     check(cudaMalloc(&workspace, bytes));
     auto* ptr = workspace;
     auto take = [&](auto*& dst, size_t n) {
@@ -265,7 +272,7 @@ struct Engine {
     take(q, Capacity * H);
     take(k, Capacity * KV);
     take(v, Capacity * KV);
-    take(attn, Capacity * H);
+    take(attn, (Capacity + 15) * H);
     take(tmp, Capacity * 2 * I);
     take(x, Capacity * I);
     take(xs, Capacity * I / 16);
@@ -283,7 +290,7 @@ struct Engine {
       int i = 0;
       for (const auto* w : {&l.qkv, &l.o, &l.gu, &l.down}) {
         if (!tuned[w->fp4][i]) {
-          for (int m : {96, 240, 512, 1536}) w->run(m, x, xs, tmp, stream);
+          for (int m : {96, 240, 288, 512, 1536}) w->run(m, x, xs, tmp, stream);
           tuned[w->fp4][i] = true;
         }
         ++i;
@@ -293,10 +300,25 @@ struct Engine {
     check(cudaStreamSynchronize(stream));
   }
 
-  void run(const U* ids, int rows, int prefix, const U* sizes, const U* counts, int n, float* output) {
-    if (n < 1 || n > Questions || rows < 1 || rows > Capacity || prefix < 0 || prefix >= rows)
+  bool prepare(const U* doc, int count) {
+    if (!count) return false;
+    if (!doc || count < 0 || count >= Capacity) throw std::runtime_error("invalid document");
+    if (cached.size() == size_t(count) && std::equal(cached.begin(), cached.end(), doc)) return true;
+    if (!cache) check(cudaMalloc(&cache, layers.size() * 2 * Capacity * KV * sizeof(B)));
+    cached.clear();
+    run(doc, count, count, nullptr, nullptr, 0, nullptr, 0);
+    cached.assign(doc, doc + count);
+    return false;
+  }
+
+  void run(const U* ids, int rows, int prefix, const U* sizes, const U* counts, int n, float* output,
+           int held) {
+    const bool build = !output;
+    if (n < (build ? 0 : 1) || n > Questions || rows < 1 || rows > Capacity - held ||
+        prefix < 0 || (build ? prefix != rows : prefix >= rows))
       throw std::runtime_error("invalid Nemotron read");
     int streams = 0, tiles = 0, pairs = 0, cursor = 0;
+    host->cu[0] = held;
     auto append = [&](int len, int offset) {
       host->lens[streams] = len + offset;
       for (int t = 0; t < len; ++t) host->pos[cursor++] = offset + t;
@@ -305,13 +327,13 @@ struct Engine {
         host->tiles[2 * tiles + 1] = t;
         ++tiles;
       }
-      host->cu[++streams] = cursor;
+      host->cu[++streams] = held + cursor;
     };
-    if (prefix) append(prefix, 0);
+    if (prefix) append(prefix, held);
     for (int i = 0; i < n; ++i) {
       if (!sizes[i] || sizes[i] > U(rows - cursor) || !counts[i] || counts[i] > 256 ||
           counts[i] > U(Pairs - pairs)) throw std::runtime_error("invalid Nemotron branch");
-      append(sizes[i], prefix);
+      append(sizes[i], held + prefix);
       host->marks[i] = cursor - 1;
       host->last[2 * i] = streams - 1;
       host->last[2 * i + 1] = (sizes[i] - 1) / 32;
@@ -331,7 +353,10 @@ struct Engine {
     check(cudaMemcpyAsync(dev, host, sizeof(Read), cudaMemcpyHostToDevice, stream));
     int m = (rows + 15) & ~15;
     launch_embed_gather(embed, dev->tokens, hidden, m, H, stream);
-    if (m != rows) check(cudaMemsetAsync(attn + rows * H, 0, (m - rows) * H * sizeof(B), stream));
+    // Physical rows may start at an unaligned document boundary. The
+    // workspace includes up to 15 additional output rows for GEMM padding.
+    B* context_rows = attn + held * H;
+    if (m != rows) check(cudaMemsetAsync(context_rows + rows * H, 0, (m - rows) * H * sizeof(B), stream));
     mark("input");
     B* state = hidden;
     auto normalized = [&](B* add, B* gamma, const Projection& w) {
@@ -346,21 +371,30 @@ struct Engine {
     B* residual = nullptr;
     for (const auto& l : layers) {
       normalized(residual, l.input, l.qkv);
-      split_rope<<<dim3(12, rows), 256, 0, stream>>>(tmp, q, k, v, dev->pos, rope);
+      const auto layer = &l - layers.data();
+      B* keys = (build || held) ? cache + layer * 2 * Capacity * KV : k;
+      B* values = (build || held) ? keys + Capacity * KV : v;
+      split_rope<<<dim3(12, rows), 256, 0, stream>>>(tmp, q + held * H, keys + held * KV,
+                                                    values + held * KV, dev->pos, rope);
       mark("rope");
       const bool last = &l == &layers.back();
-      nemotron_attention(q, k, v, attn, dev->cu, dev->lens, last ? dev->last : dev->tiles,
+      if (last && build) {
+        check(cudaGetLastError());
+        check(cudaStreamSynchronize(stream));
+        return;
+      }
+      nemotron_attention(q, keys, values, attn, dev->cu, dev->lens, last ? dev->last : dev->tiles,
                          streams, rows, last ? n : tiles, stream);
       mark("attention");
       if (last) {
         // After the last attention only the decision masks feed the readout.
         // q and attn are dead once the two gathers finish. Padded marks use row zero.
         m = (n + 15) & ~15;
-        launch_gather_rows(attn, dev->marks, q, m, H, stream);
+        launch_gather_rows(context_rows, dev->marks, q, m, H, stream);
         launch_gather_rows(hidden, dev->marks, attn, m, H, stream);
         state = attn;
       }
-      auto* context = last ? q : attn;
+      auto* context = last ? q : context_rows;
       if (l.o.fp4) launch_quant_fp4_swz_tiled(context, x, xs, m, H, 1.f / l.o.act, stream);
       else launch_quant_fp8_static(context, x, m, H, 1.f / l.o.act, stream);
       mark(l.o.fp4 ? "quant4" : "quant8");
@@ -404,10 +438,13 @@ extern "C" __attribute__((visibility("default"))) const char* nemotron_load(cons
 }
 
 extern "C" __attribute__((visibility("default"))) const char* nemotron_score(
-    const U* ids, int rows, int prefix, const U* sizes, const U* counts, int n, float* output) {
+    const U* ids, int rows, int prefix, const U* sizes, const U* counts, int n, float* output,
+    const U* doc, int held, int* hit) {
   try {
     if (!engine) return "Nemotron not loaded";
-    engine->run(ids, rows, prefix, sizes, counts, n, output);
+    if (!output || !hit) throw std::runtime_error("missing Nemotron output");
+    *hit = engine->prepare(doc, held);
+    engine->run(ids, rows, prefix, sizes, counts, n, output, held);
     return nullptr;
   } catch (const std::exception& e) {
     if (engine) cudaStreamSynchronize(engine->stream);

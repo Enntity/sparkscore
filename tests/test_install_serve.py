@@ -85,6 +85,15 @@ class Commands(unittest.TestCase):
         with self.assertRaises(ValueError):
             serve.commands(args(precision="mixed"))
 
+    def test_nemotron_one_resident_document_or_none(self):
+        cfg = args(checkpoint="nemotron-decision-8b-nvfp4", packs=0)
+        self.assertEqual(flag(serve.commands(cfg)[2], "--packs"), "0")
+        cfg.packs = 1
+        self.assertEqual(flag(serve.commands(cfg)[2], "--packs"), "1")
+        cfg.packs = 2
+        with self.assertRaises(ValueError):
+            serve.commands(cfg)
+
     def test_w4a8_packs_custom_layout_and_passes_precision_flag(self):
         _, pack_cmd, glitter_cmd = serve.commands(args(precision="w4a8"))
         self.assertEqual(flag(pack_cmd, "--layout"), "custom")

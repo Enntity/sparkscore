@@ -18,7 +18,7 @@
 # PORT (8015), BIND (127.0.0.1; 0.0.0.0 to serve your network), IMAGE (a
 # specific image), SPARKSCORE_API_KEY (bearer key), KNOWLEDGE_DIR (a folder of
 # *.md / *.txt documents, usable by name as knowledge_name, their packs built at
-# startup), PACKS (knowledge packs held, default 8; 0 turns them off), STORE_GB
+# startup), PACKS (knowledge packs held, 8 for D3, 1 for Nemotron, 0 turns them off), STORE_GB
 # (UMA RAM budget for the pack store, e.g. 20: every image pack is kept, so a
 # photo asked a new question skips its encoding), STORE_DIR and STORE_DISK_GB
 # (a directory on NVMe and its budget, e.g. 300: evicted packs spill there and

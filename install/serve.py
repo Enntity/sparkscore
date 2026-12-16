@@ -49,8 +49,8 @@ def commands(args):
         layout = os.getenv("SPARKSCORE_LAYOUT") or serve["default_layout"]
         if not args.precision and layout == "throughput":
             precision = serve["throughput_precision"]
-        if precision not in ("mixed", "w4a4") or args.store_gb or args.store_disk_gb or args.packs:
-            raise ValueError("Nemotron uses NVIDIA mixed precision or W4A4 and has no persistent KV packs")
+        if precision not in ("mixed", "w4a4") or args.store_gb or args.store_disk_gb or args.packs not in (None, 0, 1):
+            raise ValueError("Nemotron takes mixed or w4a4, PACKS=0 or 1 and no disk store")
         if layout not in ("accuracy", "throughput"):
             raise ValueError("SPARKSCORE_LAYOUT must be accuracy or throughput")
         path = resolve_pack_dir(args, precision)
@@ -65,6 +65,8 @@ def commands(args):
             pack.append("--all-fp4")
         command = [sys.executable, "-m", "tools.sparkscore.nemotron", "--model", path,
                    "--host", "0.0.0.0", "--port", str(args.port), "--layout", layout]
+        if args.packs is not None:
+            command += ["--packs", str(args.packs)]
         if args.knowledge_dir and os.path.isdir(args.knowledge_dir):
             command += ["--knowledge-dir", args.knowledge_dir]
         return {}, pack, command

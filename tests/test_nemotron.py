@@ -20,6 +20,13 @@ class Reads(unittest.TestCase):
         self.assertEqual([len(b) for b, _ in groups], [4, 1])
         self.assertEqual(groups[-1][0][0], [4, 100])
 
+    def test_held_rows_count_for_every_read(self):
+        with patch.object(nemotron, 'MAX_ROWS', 7):
+            pieces = list(nemotron.batches([101], [[5, 100], [4, 100]], [[0, 1]] * 2, held=4))
+            self.assertEqual(len(pieces), 2)
+            with self.assertRaises(nemotron.BackendError):
+                list(nemotron.batches([101], [[5, 100]], [[0, 1]], held=5))
+
     def test_single_question_too_large(self):
         with patch.object(nemotron, 'MAX_ROWS', 3), self.assertRaises(nemotron.BackendError):
             list(nemotron.batches([1, 101], [[2, 100]], [[1, 2]]))
@@ -58,6 +65,21 @@ class Prompts(unittest.TestCase):
             self.assertEqual(a.ids[-1], 100)
             self.assertEqual(a.ids.count(11), 2)
 
+    def test_document_delimiter_and_eviction(self):
+        q = {"q": {"type": "noul", "instructions": "OK?"}}
+        for renderer in (self.accuracy, self.throughput):
+            doc = 'Tel. "x"\n🚲'
+            a = renderer.render("a", q, knowledge=doc, pack=True)
+            b = renderer.render("b", q, knowledge=doc, pack=True)
+            self.assertIs(a.pack, b.pack)
+            self.assertTrue(a.pack)
+            plain = renderer.render("a", q, knowledge=doc, pack=False)
+            decode = renderer.tokenizer.decode
+            self.assertEqual(decode(a.pack + a.prefix + a.branches[0].ids),
+                             decode(plain.prefix + plain.branches[0].ids))
+            self.assertNotEqual(a.pack, renderer.render("a", q, knowledge="different", pack=True).pack)
+            self.assertFalse(renderer.render({"x": 0}, q, knowledge=doc, pack=True).pack)
+
     def test_missing_boolean_side_keeps_default(self):
         q = dict(type="noul", instructions="OK?", criteria={"true": "allowed"})
         result = self.accuracy.render("x", {"q": q})
@@ -79,15 +101,15 @@ class Scheduling(unittest.TestCase):
         backend.ready = Condition()
         futures = [Future() for _ in range(4)]
         backend.pending = deque(
-            (prefix, [[i, 100]], [[1065, 1066]], futures[i])
+            (prefix, [[i, 100]], [[1065, 1066]], futures[i], (), None)
             for i, prefix in enumerate(([], [], [1, 101], [2, 101])))
         calls = []
 
-        def execute(prefix, branches, options):
+        def execute(prefix, branches, options, pack):
             calls.append((prefix, branches))
             if prefix == [1, 101]:
                 raise nemotron.BackendError("test failure")
-            return [[b[0]] for b in branches], 1
+            return [[b[0]] for b in branches], 1, "held"
 
         backend._execute = execute
         # Drive the worker synchronously, ending just before the empty queue wait.
