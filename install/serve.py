@@ -10,8 +10,8 @@
 When --model points to a Hugging Face NVFP4 checkpoint directory (containing
 config.json), serve.py packs it once into a 256B-aligned Glitter `.glit` bundle
 under --pack-dir/<checkpoint>-<precision>/ (persisted across container restarts
-by ./start.sh). D3 uses glitter serve-sparkscore. Nemotron uses an in-process
-Python HTTP service with the same CUDA plugin. Subsequent starts skip packing. When --model already contains
+by ./start.sh). Both D3 and Nemotron are served natively by `glitter serve-sparkscore`
+with zero Python proxy hop. Subsequent starts skip packing. When --model already contains
 sparkle.json, it is served directly without packing.
 
 Environment variables (forwarded by ./start.sh):
@@ -63,8 +63,20 @@ def commands(args):
             sys.executable, os.path.join(HERE, "pack_nemotron.py"), "--model-dir", args.model, "--out-dir", path]
         if pack and precision == "w4a4":
             pack.append("--all-fp4")
-        command = [sys.executable, "-m", "tools.sparkscore.nemotron", "--model", path,
-                   "--host", "0.0.0.0", "--port", str(args.port), "--layout", layout]
+        command = [
+            "glitter",
+            "serve-sparkscore",
+            "--model",
+            path,
+            "--host",
+            "0.0.0.0",
+            "--port",
+            str(args.port),
+            "--model-id",
+            "sparkscore-nemotron",
+            "--layout",
+            layout,
+        ]
         if args.packs is not None:
             command += ["--packs", str(args.packs)]
         if args.knowledge_dir and os.path.isdir(args.knowledge_dir):

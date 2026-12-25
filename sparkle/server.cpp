@@ -19,8 +19,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iomanip>
 #include <map>
 #include <memory>
@@ -38,9 +40,19 @@
 #include <zlib.h>
 #endif
 
+#include "glitter/bpe_tokenizer.hpp"
 #include "glitter/cuda_ctx.hpp"
 #include "glitter/memory.hpp"
 #include "glitter/sparkle.hpp"
+
+#if GLITTER_HAS_CUDA
+extern "C" {
+const char* nemotron_load(const char* path);
+const char* nemotron_score(const unsigned* ids, int rows, int prefix, const unsigned* sizes,
+                           const unsigned* counts, int n, float* output, const unsigned* doc,
+                           int held, int* hit);
+}
+#endif
 
 namespace glitter::sparkscore {
 namespace {
@@ -142,6 +154,36 @@ bool valid_knowledge_name(std::string_view name) noexcept {
 
 std::string json_str(std::string_view s) { return "\"" + json::escape(s) + "\""; }
 
+/// Escape a UTF-8 string identically to Python `json.dumps(s, ensure_ascii=False)`.
+std::string py_json_str(std::string_view s) {
+  std::string out;
+  out.reserve(s.size() + 2);
+  out.push_back('"');
+  static constexpr char kHex[] = "0123456789abcdef";
+  for (unsigned char c : s) {
+    switch (c) {
+      case '"': out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '\b': out += "\\b"; break;
+      case '\f': out += "\\f"; break;
+      case '\n': out += "\\n"; break;
+      case '\r': out += "\\r"; break;
+      case '\t': out += "\\t"; break;
+      default:
+        if (c < 0x20u) {
+          out += "\\u00";
+          out.push_back(kHex[(c >> 4) & 0xFu]);
+          out.push_back(kHex[c & 0xFu]);
+        } else {
+          out.push_back(static_cast<char>(c));
+        }
+        break;
+    }
+  }
+  out.push_back('"');
+  return out;
+}
+
 std::string format_double_json(double v) {
   if (!std::isfinite(v)) return "0";
   if (v == 0.0) return "0.0";
@@ -179,7 +221,7 @@ struct JVal {
       case Number:
         return raw_num.empty() ? format_double_json(nval) : raw_num;
       case String:
-        return json_str(sval);
+        return py_json_str(sval);
       case Array: {
         std::string s = "[";
         for (std::size_t i = 0; i < arr.size(); ++i) {
@@ -193,7 +235,7 @@ struct JVal {
         std::string s = "{";
         for (std::size_t i = 0; i < obj.size(); ++i) {
           if (i) s += ", ";
-          s += json_str(obj[i].first) + ": " + obj[i].second.to_py_json();
+          s += py_json_str(obj[i].first) + ": " + obj[i].second.to_py_json();
         }
         s += "}";
         return s;
@@ -784,7 +826,13 @@ struct GateGuard {
   }
 };
 
-class SparkScoreServer {
+class HttpDispatchServer {
+ public:
+  virtual ~HttpDispatchServer() = default;
+  virtual HttpResponse dispatch(const HttpRequest& req) = 0;
+};
+
+class SparkScoreServer : public HttpDispatchServer {
  public:
   SparkScoreServer(const HttpServerConfig& cfg, SparkScoreEngine& engine, void* stream)
       : cfg_(cfg), engine_(engine), stream_(stream), gate_(cfg.max_concurrent) {
@@ -910,7 +958,7 @@ class SparkScoreServer {
     return true;
   }
 
-  HttpResponse dispatch(const HttpRequest& req) {
+  HttpResponse dispatch(const HttpRequest& req) override {
     // 1. Health check requires no auth.
     if (req.method == "GET" && req.path == "/health") {
       return HttpResponse{200, {}, "{\"status\":\"ok\"}"};
@@ -1645,7 +1693,7 @@ class SparkScoreServer {
   std::map<std::string, KnowledgeDoc> docs_;
 };
 
-void serve_connection(int fd, SparkScoreServer* srv, std::size_t max_body_bytes) {
+void serve_connection(int fd, HttpDispatchServer* srv, std::size_t max_body_bytes) {
   int one = 1;
   ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
   struct timeval tv;
@@ -1681,6 +1729,1457 @@ void serve_connection(int fd, SparkScoreServer* srv, std::size_t max_body_bytes)
   ::close(fd);
 }
 
+#if GLITTER_HAS_CUDA
+// ── Native C++ Nemotron 3.5 Decision 8B HTTP Server ──────────────────────────
+
+constexpr std::uint32_t kNemMaxRows = 32768;
+constexpr std::uint32_t kNemMaxPairs = 1024;
+constexpr std::uint32_t kNemMaxBranches = 256;
+constexpr const char* kNemReleaseDate = "2026-12-15";
+
+bool decode_json_body_static(const HttpRequest& req, std::size_t max_body_bytes, JVal& root,
+                             HttpResponse& err_resp) {
+  std::string raw_body;
+  const std::string* body_ptr = &req.body;
+
+  const auto ce_it = req.headers.find("content-encoding");
+  if (ce_it != req.headers.end()) {
+    const std::string ce = to_lower_ascii(trim_ws(ce_it->second));
+    if (ce.empty() || ce == "identity") {
+      // passthrough
+    } else if (ce == "gzip" || ce == "x-gzip") {
+      const auto ds = gunzip_bounded(req.body, max_body_bytes, raw_body);
+      if (ds == DecompressStatus::TooLarge) {
+        err_resp = HttpResponse{413, {}, build_detail_str("decompressed body exceeds max_body_bytes")};
+        return false;
+      }
+      if (ds == DecompressStatus::Invalid) {
+        err_resp = HttpResponse{400, {}, build_detail_str("invalid gzip request body")};
+        return false;
+      }
+      body_ptr = &raw_body;
+    } else {
+      err_resp = HttpResponse{
+          415, {}, build_detail_str("unsupported Content-Encoding: " + ce_it->second)};
+      return false;
+    }
+  }
+
+  if (body_ptr->size() >= 3 &&
+      static_cast<unsigned char>((*body_ptr)[0]) == 0xEFu &&
+      static_cast<unsigned char>((*body_ptr)[1]) == 0xBBu &&
+      static_cast<unsigned char>((*body_ptr)[2]) == 0xBFu) {
+    err_resp = HttpResponse{400, {}, build_detail_str("UTF-8 byte order mark (BOM) is not allowed")};
+    return false;
+  }
+
+  if (!is_valid_utf8(*body_ptr)) {
+    err_resp = HttpResponse{400, {}, build_detail_str("request body is not valid UTF-8")};
+    return false;
+  }
+
+  StrictJsonParser jp{body_ptr->data(), body_ptr->data() + body_ptr->size(), {}};
+  if (!jp.parse_root(root)) {
+    err_resp = HttpResponse{400, {}, build_detail_str(jp.err)};
+    return false;
+  }
+  return true;
+}
+
+bool extract_jinja_single_quoted(std::string_view src, std::size_t start_pos, std::string& out,
+                                 std::size_t& end_pos) {
+  const std::size_t q0 = src.find('\'', start_pos);
+  if (q0 == std::string_view::npos) return false;
+  out.clear();
+  for (std::size_t i = q0 + 1; i < src.size(); ++i) {
+    if (src[i] == '\\' && i + 1 < src.size()) {
+      const char e = src[++i];
+      switch (e) {
+        case 'n': out.push_back('\n'); break;
+        case 'r': out.push_back('\r'); break;
+        case 't': out.push_back('\t'); break;
+        case '\\': out.push_back('\\'); break;
+        case '\'': out.push_back('\''); break;
+        case '"': out.push_back('"'); break;
+        default:
+          out.push_back('\\');
+          out.push_back(e);
+          break;
+      }
+    } else if (src[i] == '\'') {
+      end_pos = i + 1;
+      return true;
+    } else {
+      out.push_back(src[i]);
+    }
+  }
+  return false;
+}
+
+double nem_choice_confidence(const std::vector<double>& p) {
+  if (p.size() <= 1) return 1.0;
+  double sum = 0.0;
+  for (double x : p) sum += x;
+  double pmax = 0.0;
+  if (sum <= 0.0) {
+    pmax = 1.0 / static_cast<double>(p.size());
+  } else {
+    for (double x : p) pmax = std::max(pmax, x / sum);
+  }
+  const double unif = 1.0 / static_cast<double>(p.size());
+  return (pmax - unif) / (1.0 - unif);
+}
+
+double nem_score_confidence(const std::vector<double>& p) {
+  const std::size_t n = p.size();
+  if (n <= 1) return 1.0;
+  double sum = 0.0;
+  for (double x : p) sum += x;
+  std::vector<double> q(n);
+  if (sum <= 0.0) {
+    std::fill(q.begin(), q.end(), 1.0 / static_cast<double>(n));
+  } else {
+    for (std::size_t i = 0; i < n; ++i) q[i] = p[i] / sum;
+  }
+  std::size_t mode = 0;
+  for (std::size_t i = 1; i < n; ++i) {
+    if (q[i] > q[mode]) mode = i;
+  }
+  double spread = 0.0;
+  for (std::size_t i = 0; i < n; ++i) {
+    spread += q[i] * std::abs(static_cast<double>(i) - static_cast<double>(mode));
+  }
+  const double center = static_cast<double>(n - 1) * 0.5;
+  double unif_spread = 0.0;
+  for (std::size_t i = 0; i < n; ++i) {
+    unif_spread += std::abs(static_cast<double>(i) - center);
+  }
+  unif_spread /= static_cast<double>(n);
+  return std::max(0.0, 1.0 - spread / unif_spread);
+}
+
+std::vector<double> nem_temper(const std::vector<double>& probs, double temp) {
+  const std::size_t n = probs.size();
+  if (n == 0) return {};
+  if (temp == 1.0) {
+    double sum = 0.0;
+    for (double x : probs) sum += x;
+    std::vector<double> out(n);
+    if (sum <= 0.0) {
+      std::fill(out.begin(), out.end(), 1.0 / static_cast<double>(n));
+    } else {
+      for (std::size_t i = 0; i < n; ++i) out[i] = probs[i] / sum;
+    }
+    return out;
+  }
+  std::vector<double> logs(n, -INFINITY);
+  double peak = -INFINITY;
+  for (std::size_t i = 0; i < n; ++i) {
+    if (probs[i] > 0.0) {
+      logs[i] = std::log(probs[i]) / temp;
+      if (logs[i] > peak) peak = logs[i];
+    }
+  }
+  if (!std::isfinite(peak)) return std::vector<double>(n, 1.0 / static_cast<double>(n));
+  std::vector<double> out(n);
+  double sum = 0.0;
+  for (std::size_t i = 0; i < n; ++i) {
+    out[i] = std::isfinite(logs[i]) ? std::exp(logs[i] - peak) : 0.0;
+    sum += out[i];
+  }
+  if (sum <= 0.0) return std::vector<double>(n, 1.0 / static_cast<double>(n));
+  for (double& x : out) x /= sum;
+  return out;
+}
+
+struct NemBranchSpec {
+  std::string name;
+  std::string type;
+  std::vector<std::string> keys;
+  std::vector<std::string> score_legend_raw;
+  std::vector<std::uint32_t> ids;
+  std::uint32_t option_count{0};
+};
+
+struct NemRendered {
+  std::vector<std::uint32_t> pack;
+  std::vector<std::uint32_t> prefix;
+  std::vector<NemBranchSpec> branches;
+  std::uint32_t input_tokens{0};
+};
+
+class NemotronRenderer {
+ public:
+  bool init(const std::filesystem::path& dir, bool shared, std::string* err_out) {
+    shared_ = shared;
+    const std::string tok_path = (dir / "tokenizer.json").string();
+    if (!tok_.load(tok_path, err_out)) return false;
+
+    // Parse decision.json
+    std::string dec_str;
+    {
+      std::ifstream f(dir / "decision.json", std::ios::binary);
+      if (!f) {
+        if (err_out) *err_out = "cannot read decision.json";
+        return false;
+      }
+      std::ostringstream oss;
+      oss << f.rdbuf();
+      dec_str = oss.str();
+    }
+    JVal dec;
+    StrictJsonParser jp{dec_str.data(), dec_str.data() + dec_str.size(), {}};
+    if (!jp.parse_root(dec) || dec.kind != JVal::Object) {
+      if (err_out) *err_out = "invalid decision.json: " + jp.err;
+      return false;
+    }
+    const JVal* labels_obj = dec.get("labels");
+    const JVal* choice_arr = labels_obj ? labels_obj->get("choice") : nullptr;
+    if (!choice_arr || choice_arr->kind != JVal::Array || choice_arr->arr.empty()) {
+      if (err_out) *err_out = "decision.json missing labels.choice";
+      return false;
+    }
+    labels_.clear();
+    codes_.clear();
+    labels_.reserve(choice_arr->arr.size());
+    codes_.reserve(choice_arr->arr.size());
+    for (const auto& lv : choice_arr->arr) {
+      if (lv.kind != JVal::String) {
+        if (err_out) *err_out = "decision.json labels.choice must be strings";
+        return false;
+      }
+      std::uint32_t tid = 0;
+      if (!tok_.id_for_token(lv.sval, tid)) {
+        if (err_out) *err_out = "unknown decision label token: " + lv.sval;
+        return false;
+      }
+      labels_.push_back(lv.sval);
+      codes_.push_back(tid);
+    }
+    const JVal* se = dec.get("state_end_token_id");
+    const JVal* ro = dec.get("readout_token_id");
+    if (!se || !ro || static_cast<std::uint32_t>(se->nval) != 101u ||
+        static_cast<std::uint32_t>(ro->nval) != 100u) {
+      if (err_out) *err_out = "unexpected Nemotron control tokens in decision.json";
+      return false;
+    }
+
+    // Parse decision_template.jinja
+    std::string tmpl_str;
+    {
+      std::ifstream f(dir / "decision_template.jinja", std::ios::binary);
+      if (!f) {
+        if (err_out) *err_out = "cannot read decision_template.jinja";
+        return false;
+      }
+      std::ostringstream oss;
+      oss << f.rdbuf();
+      tmpl_str = oss.str();
+    }
+    const std::size_t q_cond = tmpl_str.find("decision_part != 'question'");
+    const std::size_t s_cond = tmpl_str.find("decision_part != 'state'");
+    if (q_cond == std::string::npos || s_cond == std::string::npos) {
+      if (err_out) *err_out = "unexpected decision_template.jinja structure";
+      return false;
+    }
+    const std::size_t q_expr = tmpl_str.find("{{-", q_cond);
+    const std::size_t s_expr = tmpl_str.find("{{-", s_cond);
+    std::string head_txt, tail_txt;
+    std::size_t epos = 0;
+    if (q_expr == std::string::npos || s_expr == std::string::npos ||
+        !extract_jinja_single_quoted(tmpl_str, q_expr, head_txt, epos) ||
+        !extract_jinja_single_quoted(tmpl_str, s_expr, tail_txt, epos)) {
+      if (err_out) *err_out = "failed to extract head/tail literals from decision_template.jinja";
+      return false;
+    }
+    head_ = tok_.encode(head_txt, /*parse_special=*/true);
+    tail_ = tok_.encode(tail_txt, /*parse_special=*/true);
+    if (tail_.empty() || tail_.back() != 100u) {
+      if (err_out) *err_out = "unexpected Nemotron tail readout token";
+      return false;
+    }
+    return true;
+  }
+
+  bool encode_user(std::string_view text, std::vector<std::uint32_t>& out,
+                   std::string& err) const {
+    out = tok_.encode(text, /*parse_special=*/false);
+    for (std::uint32_t id : out) {
+      if (id == 100u || id == 101u) {
+        err = "reserved decision token in input";
+        return false;
+      }
+    }
+    return true;
+  }
+
+  bool get_document_tokens(const std::string& knowledge, std::vector<std::uint32_t>& out,
+                           std::string& err) {
+    {
+      std::lock_guard<std::mutex> lk(doc_mu_);
+      if (has_cached_doc_ && cached_doc_text_ == knowledge) {
+        out = cached_doc_ids_;
+        return true;
+      }
+    }
+    std::string body = "{\"state\": " + py_json_str(knowledge) + "}";
+    body.resize(body.size() - 2);  // strip closing `"}`
+    std::vector<std::uint32_t> enc;
+    if (!encode_user(body, enc, err)) return false;
+    std::vector<std::uint32_t> doc;
+    doc.reserve(head_.size() + enc.size());
+    doc.insert(doc.end(), head_.begin(), head_.end());
+    doc.insert(doc.end(), enc.begin(), enc.end());
+    {
+      std::lock_guard<std::mutex> lk(doc_mu_);
+      cached_doc_text_ = knowledge;
+      cached_doc_ids_ = doc;
+      has_cached_doc_ = true;
+    }
+    out = std::move(doc);
+    return true;
+  }
+
+  bool render(const JVal& state, const JVal& questions, const std::string& knowledge,
+              bool has_knowledge, bool pack_enabled, std::uint32_t per_question_ctx,
+              std::uint32_t per_request_ctx, NemRendered& out, int& err_status,
+              std::string& err_type, std::string& err_msg) {
+    out = NemRendered{};
+    std::string enc_err;
+
+    if (pack_enabled && has_knowledge && state.kind == JVal::String) {
+      if (!get_document_tokens(knowledge, out.pack, enc_err)) {
+        err_status = 422;
+        err_type = "unsupported";
+        err_msg = enc_err;
+        return false;
+      }
+      const std::string quoted = py_json_str("\n\n" + state.sval);
+      if (!encode_user(std::string_view(quoted).substr(1), out.prefix, enc_err)) {
+        err_status = 422;
+        err_type = "unsupported";
+        err_msg = enc_err;
+        return false;
+      }
+      out.prefix.push_back(101u);
+    } else {
+      std::string state_json;
+      if (has_knowledge) {
+        if (state.kind == JVal::String) {
+          state_json = py_json_str(knowledge + "\n\n" + state.sval);
+        } else {
+          state_json = "{\"knowledge\": " + py_json_str(knowledge) + ", \"state\": " +
+                       state.to_py_json() + "}";
+        }
+      } else {
+        state_json = state.to_py_json();
+      }
+      std::vector<std::uint32_t> enc;
+      if (!encode_user("{\"state\": " + state_json, enc, enc_err)) {
+        err_status = 422;
+        err_type = "unsupported";
+        err_msg = enc_err;
+        return false;
+      }
+      out.prefix.reserve(head_.size() + enc.size() + 1);
+      out.prefix.insert(out.prefix.end(), head_.begin(), head_.end());
+      out.prefix.insert(out.prefix.end(), enc.begin(), enc.end());
+      out.prefix.push_back(101u);
+    }
+
+    const std::size_t nq = questions.obj.size();
+    std::size_t rows = out.pack.size() + out.prefix.size() * (shared_ ? 1u : nq);
+    out.branches.reserve(nq);
+
+    for (const auto& [qname, qv] : questions.obj) {
+      const JVal* tv = qv.get("type");
+      const std::string& kind = tv->sval;
+      const JVal* ins = qv.get("instructions");
+      const JVal* crit = qv.get("criteria");
+
+      NemBranchSpec br;
+      br.name = qname;
+      br.type = kind;
+
+      // Build option (label, meaning_json) pairs in insertion order
+      std::vector<std::pair<std::string, std::string>> opts;
+      if (kind == "noul") {
+        std::string f_json = py_json_str("No, the condition does not hold.");
+        std::string t_json = py_json_str("Yes, the condition holds.");
+        if (crit && crit->kind == JVal::Object) {
+          for (const auto& [ck, cv] : crit->obj) {
+            if (ck != "false" && ck != "true") {
+              err_status = 422;
+              err_type = "unsupported";
+              err_msg = "noul criteria must use false and true";
+              return false;
+            }
+            if (ck == "false") f_json = cv.to_py_json();
+            else t_json = cv.to_py_json();
+          }
+        }
+        opts.emplace_back("false", std::move(f_json));
+        opts.emplace_back("true", std::move(t_json));
+      } else if (kind == "score") {
+        opts.reserve(crit->arr.size());
+        br.score_legend_raw.reserve(crit->arr.size());
+        for (std::size_t li = 0; li < crit->arr.size(); ++li) {
+          std::string raw = crit->arr[li].to_py_json();
+          br.score_legend_raw.push_back(raw);
+          opts.emplace_back(std::to_string(li), std::move(raw));
+        }
+      } else {
+        opts.reserve(crit->obj.size());
+        for (const auto& [ck, cv] : crit->obj) {
+          opts.emplace_back(ck, cv.to_py_json());
+        }
+      }
+
+      if (opts.size() > labels_.size()) {
+        err_status = 422;
+        err_type = "too_long";
+        err_msg = "too many options for Nemotron labels";
+        return false;
+      }
+
+      std::string suffix;
+      suffix.reserve(256);
+      suffix += ", \"question\": ";
+      suffix += ins ? ins->to_py_json() : "null";
+      suffix += ", \"options\": [";
+      br.keys.reserve(opts.size());
+      for (std::size_t i = 0; i < opts.size(); ++i) {
+        if (i) suffix += ", ";
+        suffix += "{\"code\": ";
+        suffix += py_json_str(labels_[i]);
+        suffix += ", \"label\": ";
+        suffix += py_json_str(opts[i].first);
+        suffix += ", \"meaning\": ";
+        suffix += opts[i].second;
+        suffix += "}";
+        br.keys.push_back(opts[i].first);
+      }
+      suffix += "]}";
+
+      std::vector<std::uint32_t> enc_suf;
+      if (!encode_user(suffix, enc_suf, enc_err)) {
+        err_status = 422;
+        err_type = "unsupported";
+        err_msg = enc_err;
+        return false;
+      }
+      br.ids.reserve((shared_ ? 0u : out.prefix.size()) + enc_suf.size() + tail_.size());
+      if (!shared_) {
+        br.ids.insert(br.ids.end(), out.prefix.begin(), out.prefix.end());
+      }
+      br.ids.insert(br.ids.end(), enc_suf.begin(), enc_suf.end());
+      br.ids.insert(br.ids.end(), tail_.begin(), tail_.end());
+      br.option_count = static_cast<std::uint32_t>(opts.size());
+
+      rows += enc_suf.size() + tail_.size();
+      if (rows > per_request_ctx) {
+        err_status = 400;
+        err_type = "max_tokens_exceeded";
+        err_msg = "request exceeds " + std::to_string(per_request_ctx) + " rendered tokens";
+        return false;
+      }
+      out.branches.push_back(std::move(br));
+    }
+
+    if (!shared_) out.prefix.clear();
+
+    std::size_t longest_br = 0;
+    std::size_t sum_br = 0;
+    for (const auto& b : out.branches) {
+      longest_br = std::max(longest_br, b.ids.size());
+      sum_br += b.ids.size();
+    }
+    const std::size_t longest = longest_br + out.pack.size() + out.prefix.size() + 1;
+    const std::size_t input_tokens = out.pack.size() + out.prefix.size() + sum_br;
+    if (longest > per_question_ctx || input_tokens > per_request_ctx) {
+      err_status = 400;
+      err_type = "max_tokens_exceeded";
+      err_msg = "request exceeds the maximum context length: " + std::to_string(longest) +
+                " tokens for the longest question (limit " + std::to_string(per_question_ctx) +
+                "), " + std::to_string(input_tokens) + " for the request (limit " +
+                std::to_string(per_request_ctx) + ")";
+      return false;
+    }
+    out.input_tokens = static_cast<std::uint32_t>(input_tokens);
+    return true;
+  }
+
+  bool shared() const noexcept { return shared_; }
+
+ private:
+  glitter::BpeTokenizer tok_;
+  std::vector<std::string> labels_;
+  std::vector<std::uint32_t> codes_;
+  std::vector<std::uint32_t> head_;
+  std::vector<std::uint32_t> tail_;
+  bool shared_{false};
+
+  std::mutex doc_mu_;
+  bool has_cached_doc_{false};
+  std::string cached_doc_text_;
+  std::vector<std::uint32_t> cached_doc_ids_;
+};
+
+class NemotronScheduler {
+ public:
+  struct ScoreOut {
+    bool ok{false};
+    int err_status{500};
+    std::string err_msg;
+    std::vector<std::vector<double>> probs;
+    std::uint32_t passes{0};
+    std::string pack_status;
+  };
+
+  void start() {
+    stop_ = false;
+    worker_ = std::thread([this]() { drain_loop(); });
+  }
+
+  void stop() {
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      stop_ = true;
+    }
+    cv_.notify_all();
+    if (worker_.joinable()) worker_.join();
+  }
+
+  ~NemotronScheduler() { stop(); }
+
+  ScoreOut score(std::vector<std::uint32_t> prefix,
+                 std::vector<std::vector<std::uint32_t>> branches,
+                 std::vector<std::uint32_t> option_counts,
+                 std::vector<std::uint32_t> pack) {
+    PendingItem item;
+    item.prefix = std::move(prefix);
+    item.branches = std::move(branches);
+    item.option_counts = std::move(option_counts);
+    item.pack = std::move(pack);
+    std::future<ScoreOut> fut = item.promise.get_future();
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      pending_.push_back(std::move(item));
+    }
+    cv_.notify_one();
+    return fut.get();
+  }
+
+ private:
+  struct PendingItem {
+    std::vector<std::uint32_t> prefix;
+    std::vector<std::vector<std::uint32_t>> branches;
+    std::vector<std::uint32_t> option_counts;
+    std::vector<std::uint32_t> pack;
+    std::promise<ScoreOut> promise;
+  };
+
+  void drain_loop() {
+    while (true) {
+      std::vector<PendingItem> batch;
+      std::vector<std::uint32_t> prefix;
+      std::vector<std::uint32_t> pack;
+      std::vector<std::vector<std::uint32_t>> branches;
+      std::vector<std::uint32_t> option_counts;
+      std::vector<std::size_t> item_sizes;
+
+      {
+        std::unique_lock<std::mutex> lk(mu_);
+        cv_.wait(lk, [this]() { return stop_ || !pending_.empty(); });
+        if (stop_ && pending_.empty()) break;
+
+        PendingItem first = std::move(pending_.front());
+        pending_.pop_front();
+        prefix = std::move(first.prefix);
+        pack = std::move(first.pack);
+
+        std::size_t rows = pack.size() + prefix.size();
+        std::size_t pairs = 0;
+        for (const auto& b : first.branches) rows += b.size();
+        for (std::uint32_t c : first.option_counts) pairs += c;
+
+        item_sizes.push_back(first.branches.size());
+        branches = std::move(first.branches);
+        option_counts = std::move(first.option_counts);
+        batch.push_back(std::move(first));
+
+        while (!pending_.empty()) {
+          const PendingItem& nxt = pending_.front();
+          std::size_t add_rows = 0;
+          std::size_t add_pairs = 0;
+          for (const auto& b : nxt.branches) add_rows += b.size();
+          for (std::uint32_t c : nxt.option_counts) add_pairs += c;
+          if (rows + add_rows > kNemMaxRows || pairs + add_pairs > kNemMaxPairs ||
+              branches.size() + nxt.branches.size() > kNemMaxBranches ||
+              nxt.prefix != prefix || nxt.pack != pack) {
+            break;
+          }
+          rows += add_rows;
+          pairs += add_pairs;
+          PendingItem cur = std::move(pending_.front());
+          pending_.pop_front();
+          item_sizes.push_back(cur.branches.size());
+          for (auto& b : cur.branches) branches.push_back(std::move(b));
+          for (std::uint32_t c : cur.option_counts) option_counts.push_back(c);
+          batch.push_back(std::move(cur));
+        }
+      }
+
+      ScoreOut res = execute(prefix, branches, option_counts, pack);
+      if (!res.ok) {
+        for (auto& it : batch) {
+          ScoreOut err_out;
+          err_out.ok = false;
+          err_out.err_status = res.err_status;
+          err_out.err_msg = res.err_msg;
+          it.promise.set_value(std::move(err_out));
+        }
+      } else {
+        std::size_t off = 0;
+        for (std::size_t bi = 0; bi < batch.size(); ++bi) {
+          ScoreOut sub;
+          sub.ok = true;
+          sub.passes = res.passes;
+          sub.pack_status = res.pack_status;
+          const std::size_t sz = item_sizes[bi];
+          sub.probs.reserve(sz);
+          for (std::size_t k = 0; k < sz; ++k) {
+            sub.probs.push_back(std::move(res.probs[off + k]));
+          }
+          off += sz;
+          batch[bi].promise.set_value(std::move(sub));
+        }
+      }
+    }
+  }
+
+  ScoreOut execute(const std::vector<std::uint32_t>& prefix,
+                   const std::vector<std::vector<std::uint32_t>>& branches,
+                   const std::vector<std::uint32_t>& option_counts,
+                   const std::vector<std::uint32_t>& pack) {
+    ScoreOut out;
+    out.ok = true;
+    out.pack_status = pack.empty() ? "" : "held";
+    out.probs.reserve(branches.size());
+
+    const std::size_t held = pack.size();
+    std::size_t start = 0;
+    while (start < branches.size()) {
+      std::size_t rows = held + prefix.size();
+      std::size_t pairs = 0;
+      std::size_t end = start;
+      while (end < branches.size()) {
+        const std::size_t b_rows = branches[end].size();
+        const std::size_t b_pairs = option_counts[end];
+        if (held + prefix.size() + b_rows > kNemMaxRows || b_pairs > kNemMaxPairs) {
+          out.ok = false;
+          out.err_status = 400;
+          out.err_msg = "single question exceeds native capacity";
+          return out;
+        }
+        if (end > start && (rows + b_rows > kNemMaxRows || pairs + b_pairs > kNemMaxPairs ||
+                            (end - start) >= kNemMaxBranches)) {
+          break;
+        }
+        rows += b_rows;
+        pairs += b_pairs;
+        ++end;
+      }
+
+      const std::size_t group_n = end - start;
+      std::vector<unsigned> ids;
+      ids.reserve(rows - held);
+      ids.insert(ids.end(), prefix.begin(), prefix.end());
+      std::vector<unsigned> sizes(group_n);
+      std::vector<unsigned> counts(group_n);
+      for (std::size_t i = 0; i < group_n; ++i) {
+        const auto& b = branches[start + i];
+        ids.insert(ids.end(), b.begin(), b.end());
+        sizes[i] = static_cast<unsigned>(b.size());
+        counts[i] = static_cast<unsigned>(option_counts[start + i]);
+      }
+
+      std::vector<float> logits(pairs, 0.0f);
+      int hit = 0;
+      const char* err = nemotron_score(
+          ids.data(), static_cast<int>(ids.size()), static_cast<int>(prefix.size()), sizes.data(),
+          counts.data(), static_cast<int>(group_n), logits.data(),
+          pack.empty() ? nullptr : pack.data(), static_cast<int>(held), &hit);
+      if (err) {
+        out.ok = false;
+        out.err_status = 500;
+        out.err_msg = err;
+        return out;
+      }
+      if (!pack.empty() && !hit) out.pack_status = "built";
+      ++out.passes;
+
+      std::size_t pos = 0;
+      for (std::size_t i = 0; i < group_n; ++i) {
+        const std::size_t cnt = counts[i];
+        double peak = -INFINITY;
+        for (std::size_t j = 0; j < cnt; ++j) {
+          const double v = static_cast<double>(logits[pos + j]);
+          if (!std::isfinite(v)) {
+            out.ok = false;
+            out.err_status = 500;
+            out.err_msg = "non-finite Nemotron logits";
+            return out;
+          }
+          if (v > peak) peak = v;
+        }
+        std::vector<double> p(cnt);
+        double sum = 0.0;
+        for (std::size_t j = 0; j < cnt; ++j) {
+          p[j] = std::exp(static_cast<double>(logits[pos + j]) - peak);
+          sum += p[j];
+        }
+        for (double& x : p) x /= sum;
+        out.probs.push_back(std::move(p));
+        pos += cnt;
+      }
+      start = end;
+    }
+    return out;
+  }
+
+  std::mutex mu_;
+  std::condition_variable cv_;
+  std::deque<PendingItem> pending_;
+  bool stop_{false};
+  std::thread worker_;
+};
+
+class NemotronHttpServer : public HttpDispatchServer {
+ public:
+  NemotronHttpServer(const HttpServerConfig& cfg, NemotronRenderer& renderer,
+                     NemotronScheduler& sched, std::string backend_name, std::string layout_name,
+                     bool packs_enabled)
+      : cfg_(cfg),
+        renderer_(renderer),
+        sched_(sched),
+        backend_name_(std::move(backend_name)),
+        layout_name_(std::move(layout_name)),
+        packs_enabled_(packs_enabled),
+        gate_(cfg.max_concurrent) {
+    accepted_models_.insert(cfg_.model_id);
+    for (const auto& a : cfg_.aliases) {
+      if (!a.empty()) accepted_models_.insert(a);
+    }
+  }
+
+  bool register_knowledge(const std::string& name, const std::string& text, KnowledgeDoc& out,
+                          int& http_status, std::string& err_body) {
+    if (!valid_knowledge_name(name)) {
+      http_status = 422;
+      err_body = build_422_single(
+          {"path", "name"}, "knowledge name must match ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$");
+      return false;
+    }
+    if (trim_ws(text).empty()) {
+      http_status = 422;
+      err_body = build_422_single({"body", "text"}, "knowledge text must be a nonempty string");
+      return false;
+    }
+    {
+      std::lock_guard<std::mutex> lk(kn_mu_);
+      if (docs_.find(name) == docs_.end() && docs_.size() >= kMaxKnowledgeDocs) {
+        http_status = 422;
+        err_body = build_422_single({"path", "name"},
+                                    "knowledge library holds at most 64 documents");
+        return false;
+      }
+    }
+
+    KnowledgeDoc doc;
+    doc.name = name;
+    doc.text = text;
+    if (!packs_enabled_) {
+      doc.pack_tokens = 0;
+      doc.pack_status = "off";
+    } else {
+      // Warm one small request on `text` so the resident pack is encoded before use.
+      JVal warm_state;
+      warm_state.kind = JVal::String;
+      warm_state.sval = "(warm-up)";
+      JVal warm_qs;
+      warm_qs.kind = JVal::Object;
+      JVal wq;
+      wq.kind = JVal::Object;
+      JVal wtype;
+      wtype.kind = JVal::String;
+      wtype.sval = "noul";
+      JVal wins;
+      wins.kind = JVal::String;
+      wins.sval = "Is this a warm-up request?";
+      wq.obj.emplace_back("type", std::move(wtype));
+      wq.obj.emplace_back("instructions", std::move(wins));
+      warm_qs.obj.emplace_back("warm", std::move(wq));
+
+      NemRendered rend;
+      int es = 500;
+      std::string et, em;
+      if (!renderer_.render(warm_state, warm_qs, text, true, true, cfg_.per_question_context,
+                            cfg_.per_request_context, rend, es, et, em)) {
+        http_status = es;
+        if (es == 400) {
+          err_body = "{\"detail\":{\"type\":" + json_str(et) + ",\"msg\":" + json_str(em) + "}}";
+        } else {
+          err_body = build_422_single({"body", "text"}, em, et);
+        }
+        return false;
+      }
+      std::vector<std::vector<std::uint32_t>> brs{rend.branches[0].ids};
+      std::vector<std::uint32_t> cnts{rend.branches[0].option_count};
+      auto res = sched_.score(rend.prefix, std::move(brs), std::move(cnts), rend.pack);
+      if (!res.ok) {
+        http_status = res.err_status;
+        err_body = build_detail_str(res.err_msg);
+        return false;
+      }
+      doc.pack_tokens = static_cast<std::uint32_t>(rend.pack.size());
+      doc.pack_status = res.pack_status.empty() ? "held" : res.pack_status;
+    }
+
+    {
+      std::lock_guard<std::mutex> lk(kn_mu_);
+      docs_[name] = doc;
+    }
+    out = std::move(doc);
+    http_status = 200;
+    return true;
+  }
+
+  bool load_startup_knowledge(std::string* err_out) {
+    std::vector<std::pair<std::string, std::string>> to_load;
+    if (!cfg_.knowledge_dir.empty() && std::filesystem::is_directory(cfg_.knowledge_dir)) {
+      std::vector<std::filesystem::path> files;
+      for (const auto& entry : std::filesystem::directory_iterator(cfg_.knowledge_dir)) {
+        if (!entry.is_regular_file()) continue;
+        const std::string ext = to_lower_ascii(entry.path().extension().string());
+        if (ext == ".md" || ext == ".txt") files.push_back(entry.path());
+      }
+      std::sort(files.begin(), files.end());
+      for (const auto& p : files) to_load.emplace_back(p.stem().string(), p.string());
+    }
+    for (const auto& spec : cfg_.knowledge_specs) {
+      const std::size_t eq = spec.find('=');
+      if (eq == std::string::npos || eq == 0 || eq + 1 >= spec.size()) {
+        if (err_out) *err_out = "invalid --knowledge spec (expected NAME=PATH): " + spec;
+        return false;
+      }
+      to_load.emplace_back(spec.substr(0, eq), spec.substr(eq + 1));
+    }
+    for (const auto& [name, path] : to_load) {
+      std::ifstream f(path, std::ios::binary);
+      if (!f) {
+        if (err_out) *err_out = "cannot read knowledge file: " + path;
+        return false;
+      }
+      std::ostringstream oss;
+      oss << f.rdbuf();
+      KnowledgeDoc doc;
+      int st = 0;
+      std::string ebody;
+      if (!register_knowledge(name, oss.str(), doc, st, ebody)) {
+        if (err_out) *err_out = "failed to load knowledge '" + name + "': " + ebody;
+        return false;
+      }
+      if (!cfg_.quiet) {
+        std::fprintf(stderr,
+                     "[glitter-sparkscore] nemotron knowledge '%s': %zu chars, %u pack tokens (%s)\n",
+                     doc.name.c_str(), doc.text.size(), doc.pack_tokens, doc.pack_status.c_str());
+      }
+    }
+    return true;
+  }
+
+  HttpResponse dispatch(const HttpRequest& req) override {
+    if (req.method == "GET" && req.path == "/health") {
+      return HttpResponse{200, {}, "{\"status\":\"ok\"}"};
+    }
+
+    if (!cfg_.api_key.empty()) {
+      const auto it = req.headers.find("authorization");
+      bool ok = false;
+      if (it != req.headers.end()) {
+        std::string_view auth = trim_ws(it->second);
+        if (auth.size() > 7 && to_lower_ascii(auth.substr(0, 7)) == "bearer ") {
+          ok = constant_time_eq(auth.substr(7), cfg_.api_key);
+        }
+      }
+      if (!ok) return HttpResponse{401, {}, build_detail_str("Unauthorized")};
+    }
+
+    if (req.method == "GET" && req.path == "/v1/models") return handle_models();
+    if (req.method == "GET" && req.path == "/v1/limits") return handle_limits();
+    if (req.method == "GET" && req.path == "/v1/knowledge") return handle_list_knowledge();
+
+    constexpr std::string_view kKnPrefix = "/v1/knowledge/";
+    if (req.path.size() > kKnPrefix.size() &&
+        std::string_view(req.path).substr(0, kKnPrefix.size()) == kKnPrefix) {
+      const std::string name = req.path.substr(kKnPrefix.size());
+      if (name.find('/') != std::string::npos) {
+        return HttpResponse{404, {}, build_detail_str("Not Found")};
+      }
+      if (req.method == "PUT") return handle_put_knowledge(req, name);
+      if (req.method == "DELETE") return handle_delete_knowledge(name);
+      return HttpResponse{405, {}, build_detail_str("Method Not Allowed")};
+    }
+
+    if (req.method == "POST" && req.path == "/v1/systemone") return handle_systemone(req);
+
+    return HttpResponse{404, {}, build_detail_str("Not Found")};
+  }
+
+ private:
+  HttpResponse handle_models() {
+    std::vector<std::string> names;
+    names.push_back(cfg_.model_id);
+    for (const auto& a : cfg_.aliases) {
+      if (!a.empty() && a != cfg_.model_id) names.push_back(a);
+    }
+    const std::string desc =
+        "NVIDIA Nemotron 3.5 Decision 8B, " + layout_name_ + ", " + backend_name_;
+    std::string out = "{\"models\":[";
+    for (std::size_t i = 0; i < names.size(); ++i) {
+      if (i) out += ",";
+      out += "{\"name\":" + json_str(names[i]) + ",\"description\":" + json_str(desc) +
+             ",\"release_date\":" + json_str(kNemReleaseDate) + "}";
+    }
+    out += "]}";
+    return HttpResponse{200, {}, std::move(out)};
+  }
+
+  HttpResponse handle_limits() {
+    std::ostringstream oss;
+    oss << "{\"max_questions\":" << kMaxQuestions
+        << ",\"max_choice_options\":" << kMaxChoiceOptions
+        << ",\"max_score_levels\":" << kMaxScoreLevels
+        << ",\"max_body_bytes\":" << cfg_.max_body_bytes
+        << ",\"per_question_context\":" << cfg_.per_question_context
+        << ",\"per_request_context\":" << cfg_.per_request_context
+        << ",\"max_concurrent_requests\":" << cfg_.max_concurrent
+        << ",\"max_images\":0,\"max_image_bytes\":0}";
+    return HttpResponse{200, {}, oss.str()};
+  }
+
+  HttpResponse handle_list_knowledge() {
+    std::lock_guard<std::mutex> lk(kn_mu_);
+    std::string out = "{\"knowledge\":[";
+    bool first = true;
+    for (const auto& [name, doc] : docs_) {
+      if (!first) out += ",";
+      first = false;
+      out += "{\"name\":" + json_str(doc.name) + ",\"chars\":" + std::to_string(doc.text.size()) +
+             ",\"pack_tokens\":" + std::to_string(doc.pack_tokens) +
+             ",\"pack\":" + json_str(doc.pack_status) + "}";
+    }
+    out += "]}";
+    return HttpResponse{200, {}, std::move(out)};
+  }
+
+  HttpResponse handle_put_knowledge(const HttpRequest& req, const std::string& name) {
+    JVal root;
+    HttpResponse err_resp;
+    if (!decode_json_body_static(req, cfg_.max_body_bytes, root, err_resp)) return err_resp;
+    if (root.kind != JVal::Object) {
+      return HttpResponse{422, {}, build_422_single({"body"}, "request body must be a JSON object")};
+    }
+    const JVal* tv = root.get("text");
+    if (!tv || tv->kind != JVal::String) {
+      return HttpResponse{422, {},
+                          build_422_single({"body", "text"}, "Field required (string)", "missing")};
+    }
+    KnowledgeDoc doc;
+    int st = 200;
+    std::string ebody;
+    if (!register_knowledge(name, tv->sval, doc, st, ebody)) {
+      return HttpResponse{st, {}, std::move(ebody)};
+    }
+    std::ostringstream oss;
+    oss << "{\"name\":" << json_str(doc.name) << ",\"chars\":" << doc.text.size()
+        << ",\"pack_tokens\":" << doc.pack_tokens << ",\"pack\":" << json_str(doc.pack_status)
+        << "}";
+    return HttpResponse{200, {}, oss.str()};
+  }
+
+  HttpResponse handle_delete_knowledge(const std::string& name) {
+    std::lock_guard<std::mutex> lk(kn_mu_);
+    auto it = docs_.find(name);
+    if (it == docs_.end()) {
+      return HttpResponse{404, {}, build_detail_str("no knowledge named '" + name + "'")};
+    }
+    docs_.erase(it);
+    return HttpResponse{200, {}, "{\"deleted\":" + json_str(name) + "}"};
+  }
+
+  HttpResponse handle_systemone(const HttpRequest& req) {
+    if (!gate_.try_acquire()) {
+      return HttpResponse{529, {{"Retry-After", "1"}}, build_detail_str("server at capacity")};
+    }
+    GateGuard gg{&gate_};
+
+    JVal root;
+    HttpResponse err_resp;
+    if (!decode_json_body_static(req, cfg_.max_body_bytes, root, err_resp)) return err_resp;
+    if (root.kind != JVal::Object) {
+      return HttpResponse{422, {}, build_422_single({"body"}, "request body must be a JSON object")};
+    }
+
+    std::vector<ValidationError> errs;
+
+    const JVal* mv = root.get("model");
+    if (!mv) {
+      errs.push_back({{"body", "model"}, "Field required", "missing"});
+    } else if (mv->kind != JVal::String) {
+      errs.push_back({{"body", "model"}, "Input should be a valid string", "string_type"});
+    } else if (accepted_models_.find(mv->sval) == accepted_models_.end()) {
+      errs.push_back({{"body", "model"}, "unknown model: " + mv->sval, "unknown_model"});
+    }
+
+    const JVal* stv = root.get("state");
+    if (!stv) {
+      errs.push_back({{"body", "state"}, "Field required", "missing"});
+    } else if (stv->kind != JVal::String && stv->kind != JVal::Object && stv->kind != JVal::Array) {
+      errs.push_back({{"body", "state"}, "state must be a string, object or array", "state_type"});
+    }
+
+    if (const JVal* av = root.get("assets"); av && av->kind != JVal::Null) {
+      errs.push_back({{"body", "assets"}, "assets are not supported", "unsupported"});
+    }
+
+    if (const JVal* rv = root.get("remember"); rv && rv->kind != JVal::Null) {
+      if (rv->kind != JVal::Bool) {
+        errs.push_back({{"body", "remember"}, "remember must be a boolean", "bool_type"});
+      }
+    }
+
+    if (const JVal* imv = root.get("images"); imv && imv->kind != JVal::Null) {
+      if (imv->kind != JVal::Array) {
+        errs.push_back({{"body", "images"}, "images must be an array", "image_error"});
+      } else if (!imv->arr.empty()) {
+        errs.push_back({{"body", "images"},
+                        "images need the d3-ultra template on the score backend", "unsupported"});
+      }
+    }
+
+    bool has_knowledge = false;
+    std::string knowledge_text;
+    const JVal* knv = root.get("knowledge");
+    const JVal* knn = root.get("knowledge_name");
+    const bool has_kn = (knv != nullptr && knv->kind != JVal::Null);
+    const bool has_knn = (knn != nullptr && knn->kind != JVal::Null);
+    if (has_kn && has_knn) {
+      errs.push_back({{"body", "knowledge_name"},
+                      "send knowledge or knowledge_name, not both", "value_error"});
+    } else if (has_kn) {
+      if (knv->kind != JVal::String || trim_ws(knv->sval).empty()) {
+        errs.push_back({{"body", "knowledge"}, "knowledge must be a nonempty string", "string_type"});
+      } else {
+        has_knowledge = true;
+        knowledge_text = knv->sval;
+      }
+    } else if (has_knn) {
+      if (knn->kind != JVal::String) {
+        errs.push_back({{"body", "knowledge_name"}, "knowledge_name must be a string", "string_type"});
+      } else {
+        std::lock_guard<std::mutex> lk(kn_mu_);
+        auto it = docs_.find(knn->sval);
+        if (it == docs_.end()) {
+          errs.push_back({{"body", "knowledge_name"},
+                          "no knowledge named '" + knn->sval + "'", "unknown_knowledge"});
+        } else {
+          has_knowledge = true;
+          knowledge_text = it->second.text;
+        }
+      }
+    }
+
+    const JVal* qsv = root.get("questions");
+    if (!qsv) {
+      errs.push_back({{"body", "questions"}, "Field required", "missing"});
+    } else if (qsv->kind != JVal::Object) {
+      errs.push_back({{"body", "questions"}, "questions must be an object", "dict_type"});
+    } else if (qsv->obj.empty()) {
+      errs.push_back({{"body", "questions"}, "at least 1 question is required", "too_short"});
+    } else if (qsv->obj.size() > kMaxQuestions) {
+      errs.push_back({{"body", "questions"}, "at most 256 questions per request", "too_long"});
+    } else {
+      for (const auto& [qname, qv] : qsv->obj) {
+        if (qv.kind != JVal::Object) {
+          errs.push_back({{"body", "questions", qname}, "question must be an object", "dict_type"});
+          continue;
+        }
+        const JVal* tv = qv.get("type");
+        if (!tv || tv->kind != JVal::String) {
+          errs.push_back({{"body", "questions", qname, "type"}, "Field required", "missing"});
+          continue;
+        }
+        const std::string& qtype = tv->sval;
+        if (qtype == "box") {
+          errs.push_back({{"body", "questions", qname, "type"},
+                          "vision box questions are not supported", "unsupported"});
+          continue;
+        }
+        if (qtype != "noul" && qtype != "choice" && qtype != "score") {
+          errs.push_back({{"body", "questions", qname, "type"},
+                          "type must be 'noul', 'choice', or 'score'", "union_tag_invalid"});
+          continue;
+        }
+        if (const JVal* ins = qv.get("instructions")) {
+          if (!is_text_or_struct(*ins)) {
+            errs.push_back({{"body", "questions", qname, "instructions"},
+                            "instructions must be a string, object, array, or null", "text_type"});
+          }
+        }
+        const JVal* crit = qv.get("criteria");
+        if (qtype == "noul") {
+          if (crit && crit->kind != JVal::Null) {
+            if (crit->kind != JVal::Object) {
+              errs.push_back({{"body", "questions", qname, "criteria"},
+                              "noul criteria must be an object", "dict_type"});
+            } else {
+              for (const auto& [ck, cv] : crit->obj) {
+                if ((ck == "true" || ck == "false") && !is_text_or_struct(cv)) {
+                  errs.push_back({{"body", "questions", qname, "criteria", ck},
+                                  "criterion must be string, object, array, or null", "text_type"});
+                }
+              }
+            }
+          }
+        } else if (qtype == "choice") {
+          if (!crit) {
+            errs.push_back({{"body", "questions", qname, "criteria"}, "Field required", "missing"});
+          } else if (crit->kind != JVal::Object) {
+            errs.push_back({{"body", "questions", qname, "criteria"},
+                            "choice criteria must be an object", "dict_type"});
+          } else if (crit->obj.empty() || crit->obj.size() > kMaxChoiceOptions) {
+            errs.push_back({{"body", "questions", qname, "criteria"},
+                            "choice requires 1 to 255 options per choice", "value_error"});
+          } else {
+            for (const auto& [ck, cv] : crit->obj) {
+              if (!is_text_or_struct(cv)) {
+                errs.push_back({{"body", "questions", qname, "criteria", ck},
+                                "choice option must be string, object, array, or null",
+                                "text_type"});
+              }
+            }
+          }
+        } else if (qtype == "score") {
+          if (!crit) {
+            errs.push_back({{"body", "questions", qname, "criteria"}, "Field required", "missing"});
+          } else if (crit->kind != JVal::Array) {
+            errs.push_back({{"body", "questions", qname, "criteria"},
+                            "score criteria must be an array", "list_type"});
+          } else if (crit->arr.empty() || crit->arr.size() > kMaxScoreLevels) {
+            errs.push_back({{"body", "questions", qname, "criteria"},
+                            "score requires 1 to 10 levels", "value_error"});
+          } else {
+            for (std::size_t li = 0; li < crit->arr.size(); ++li) {
+              if (!is_text_or_struct(crit->arr[li])) {
+                errs.push_back({{"body", "questions", qname, "criteria", std::to_string(li)},
+                                "score level must be string, object, array, or null", "text_type"});
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (!errs.empty()) {
+      return HttpResponse{422, {}, build_422_body(errs)};
+    }
+
+    const auto t0 = std::chrono::steady_clock::now();
+    NemRendered rend;
+    int es = 500;
+    std::string et, em;
+    if (!renderer_.render(*stv, *qsv, knowledge_text, has_knowledge, packs_enabled_,
+                          cfg_.per_question_context, cfg_.per_request_context, rend, es, et, em)) {
+      if (es == 400) {
+        return HttpResponse{
+            400, {},
+            "{\"detail\":{\"type\":" + json_str(et) + ",\"msg\":" + json_str(em) + "}}"};
+      }
+      return HttpResponse{422, {}, build_422_single({"body", "state"}, em, et)};
+    }
+    const auto t1 = std::chrono::steady_clock::now();
+
+    std::vector<std::size_t> scored_idx;
+    std::vector<std::vector<std::uint32_t>> scored_brs;
+    std::vector<std::uint32_t> scored_cnts;
+    scored_idx.reserve(rend.branches.size());
+    scored_brs.reserve(rend.branches.size());
+    scored_cnts.reserve(rend.branches.size());
+    for (std::size_t i = 0; i < rend.branches.size(); ++i) {
+      if (rend.branches[i].option_count > 1) {
+        scored_idx.push_back(i);
+        scored_brs.push_back(rend.branches[i].ids);
+        scored_cnts.push_back(rend.branches[i].option_count);
+      }
+    }
+
+    std::vector<std::vector<double>> all_probs(rend.branches.size());
+    for (std::size_t i = 0; i < rend.branches.size(); ++i) {
+      if (rend.branches[i].option_count <= 1) all_probs[i] = {1.0};
+    }
+
+    std::uint32_t passes = 0;
+    std::string pack_status;
+    if (!scored_idx.empty()) {
+      auto res = sched_.score(rend.prefix, std::move(scored_brs), std::move(scored_cnts), rend.pack);
+      if (!res.ok) {
+        if (res.err_status == 400) {
+          return HttpResponse{400, {}, build_detail_str(res.err_msg)};
+        }
+        return HttpResponse{500, {}, build_detail_str("internal error: " + res.err_msg)};
+      }
+      passes = res.passes;
+      pack_status = res.pack_status;
+      for (std::size_t k = 0; k < scored_idx.size(); ++k) {
+        const std::size_t bi = scored_idx[k];
+        const double temp = cfg_.temperature.for_type(rend.branches[bi].type);
+        all_probs[bi] = nem_temper(res.probs[k], temp);
+      }
+    }
+    const auto t2 = std::chrono::steady_clock::now();
+
+    std::ostringstream oss;
+    oss << std::setprecision(12);
+    oss << "{\"model\":" << json_str(cfg_.model_id) << ",\"answers\":{";
+    for (std::size_t i = 0; i < rend.branches.size(); ++i) {
+      if (i) oss << ",";
+      const auto& b = rend.branches[i];
+      const auto& p = all_probs[i];
+      oss << json_str(b.name) << ":{\"type\":" << json_str(b.type);
+      if (b.type == "noul") {
+        // keys are ["false", "true"]
+        const double p_true = (p.size() >= 2) ? p[1] : 1.0;
+        oss << ",\"noul\":" << format_double_json(p_true);
+      } else if (b.type == "score") {
+        double sum = 0.0;
+        for (double x : p) sum += x;
+        double score_val = 0.0;
+        for (std::size_t j = 0; j < p.size(); ++j) {
+          const double qj = (sum > 0.0) ? (p[j] / sum) : (1.0 / static_cast<double>(p.size()));
+          score_val += static_cast<double>(j) * qj;
+        }
+        oss << ",\"score\":" << format_double_json(score_val)
+            << ",\"confidence\":" << format_double_json(nem_score_confidence(p))
+            << ",\"legend\":{";
+        for (std::size_t j = 0; j < b.score_legend_raw.size(); ++j) {
+          if (j) oss << ",";
+          oss << json_str(std::to_string(j)) << ":" << b.score_legend_raw[j];
+        }
+        oss << "},\"probabilities\":{";
+        for (std::size_t j = 0; j < b.keys.size(); ++j) {
+          if (j) oss << ",";
+          oss << json_str(b.keys[j]) << ":" << format_double_json(p[j]);
+        }
+        oss << "}";
+      } else {
+        std::size_t best = 0;
+        for (std::size_t j = 1; j < p.size(); ++j) {
+          if (p[j] > p[best]) best = j;
+        }
+        oss << ",\"choice\":" << json_str(b.keys[best])
+            << ",\"confidence\":" << format_double_json(nem_choice_confidence(p))
+            << ",\"probabilities\":{";
+        for (std::size_t j = 0; j < b.keys.size(); ++j) {
+          if (j) oss << ",";
+          oss << json_str(b.keys[j]) << ":" << format_double_json(p[j]);
+        }
+        oss << "}";
+      }
+      oss << "}";
+    }
+    oss << "},\"usage\":{\"input_tokens\":" << rend.input_tokens << ",\"output_tokens\":0}}";
+    const auto t3 = std::chrono::steady_clock::now();
+
+    const double render_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    const double backend_ms = std::chrono::duration<double, std::milli>(t2 - t1).count();
+    const double answer_ms = std::chrono::duration<double, std::milli>(t3 - t2).count();
+    const double total_ms = std::chrono::duration<double, std::milli>(t3 - t0).count();
+
+    char timing_buf[256];
+    if (!rend.pack.empty() && !pack_status.empty()) {
+      std::snprintf(timing_buf, sizeof(timing_buf),
+                    "render;dur=%.2f, backend;dur=%.2f, answer;dur=%.2f, total;dur=%.2f, pack;desc=%s",
+                    render_ms, backend_ms, answer_ms, total_ms, pack_status.c_str());
+    } else {
+      std::snprintf(timing_buf, sizeof(timing_buf),
+                    "render;dur=%.2f, backend;dur=%.2f, answer;dur=%.2f, total;dur=%.2f",
+                    render_ms, backend_ms, answer_ms, total_ms);
+    }
+
+    HttpResponse resp;
+    resp.status = 200;
+    resp.body = oss.str();
+    resp.extra_headers.emplace_back("Server-Timing", timing_buf);
+    resp.extra_headers.emplace_back("X-SparkScore-Passes", std::to_string(passes));
+    resp.extra_headers.emplace_back("X-SparkScore-Prefix-Tokens",
+                                    std::to_string(rend.prefix.size()));
+    if (!rend.pack.empty()) {
+      resp.extra_headers.emplace_back("X-SparkScore-Pack-Tokens",
+                                      std::to_string(rend.pack.size()));
+    }
+    return resp;
+  }
+
+  HttpServerConfig cfg_;
+  NemotronRenderer& renderer_;
+  NemotronScheduler& sched_;
+  std::string backend_name_;
+  std::string layout_name_;
+  bool packs_enabled_{true};
+  ConcurrencyGate gate_;
+  std::unordered_set<std::string> accepted_models_;
+
+  std::mutex kn_mu_;
+  std::map<std::string, KnowledgeDoc> docs_;
+};
+
+int run_nemotron_http_server(const HttpServerConfig& raw_cfg) {
+  const auto t_start = std::chrono::steady_clock::now();
+  HttpServerConfig cfg = raw_cfg;
+  if (!cfg.model_id_explicit) cfg.model_id = "sparkscore-nemotron";
+  if (!cfg.packs_explicit) cfg.packs = 1;
+
+  std::string layout = cfg.layout;
+  if (layout.empty()) {
+    if (const char* env_l = std::getenv("SPARKSCORE_LAYOUT"); env_l && *env_l) layout = env_l;
+    else layout = "accuracy";
+  }
+  layout = to_lower_ascii(layout);
+  if (layout != "accuracy" && layout != "throughput") {
+    std::fprintf(stderr, "[glitter-sparkscore] --layout must be accuracy or throughput\n");
+    return 2;
+  }
+  const bool shared = (layout == "throughput");
+  const bool packs_enabled = (cfg.packs > 0);
+
+  const std::filesystem::path dir(cfg.pack_path);
+  std::string precision = "mixed";
+  {
+    std::ifstream sf(dir / "sparkle.json", std::ios::binary);
+    if (sf) {
+      std::ostringstream oss;
+      oss << sf.rdbuf();
+      std::string s = oss.str();
+      JVal sj;
+      StrictJsonParser jp{s.data(), s.data() + s.size(), {}};
+      if (jp.parse_root(sj) && sj.kind == JVal::Object) {
+        if (const JVal* pv = sj.get("precision"); pv && pv->kind == JVal::String) {
+          precision = pv->sval;
+        }
+      }
+    }
+  }
+  const std::string backend_name =
+      (precision == "w4a4") ? "Glitter SM121 W4A4" : "Glitter SM121 mixed NVFP4/FP8";
+
+  std::string err;
+  NemotronRenderer renderer;
+  if (!renderer.init(dir, shared, &err)) {
+    std::fprintf(stderr, "[glitter-sparkscore] nemotron renderer init failed: %s\n", err.c_str());
+    return 1;
+  }
+
+  const std::string glit_path = (dir / "nemotron.glit").string();
+  if (const char* load_err = nemotron_load(glit_path.c_str())) {
+    std::fprintf(stderr, "[glitter-sparkscore] nemotron load failed: %s\n", load_err);
+    return 1;
+  }
+
+  NemotronScheduler sched;
+  sched.start();
+
+  NemotronHttpServer server(cfg, renderer, sched, backend_name, layout, packs_enabled);
+  if (!server.load_startup_knowledge(&err)) {
+    std::fprintf(stderr, "[glitter-sparkscore] %s\n", err.c_str());
+    sched.stop();
+    return 1;
+  }
+
+  const int listen_fd = ::socket(AF_INET, SOCK_STREAM, 0);
+  if (listen_fd < 0) {
+    std::fprintf(stderr, "[glitter-sparkscore] socket() failed: %s\n", std::strerror(errno));
+    sched.stop();
+    return 1;
+  }
+  int reuse = 1;
+  ::setsockopt(listen_fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+#ifdef SO_REUSEPORT
+  ::setsockopt(listen_fd, SOL_SOCKET, SO_REUSEPORT, &reuse, sizeof(reuse));
+#endif
+
+  sockaddr_in addr{};
+  addr.sin_family = AF_INET;
+  addr.sin_port = htons(cfg.port);
+  if (cfg.host == "0.0.0.0" || cfg.host.empty()) {
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+  } else if (::inet_pton(AF_INET, cfg.host.c_str(), &addr.sin_addr) != 1) {
+    std::fprintf(stderr, "[glitter-sparkscore] invalid bind host: %s\n", cfg.host.c_str());
+    ::close(listen_fd);
+    sched.stop();
+    return 1;
+  }
+  if (::bind(listen_fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
+    std::fprintf(stderr, "[glitter-sparkscore] bind(%s:%u) failed: %s\n", cfg.host.c_str(),
+                 cfg.port, std::strerror(errno));
+    ::close(listen_fd);
+    sched.stop();
+    return 1;
+  }
+  if (::listen(listen_fd, 128) < 0) {
+    std::fprintf(stderr, "[glitter-sparkscore] listen() failed: %s\n", std::strerror(errno));
+    ::close(listen_fd);
+    sched.stop();
+    return 1;
+  }
+
+  g_stop_requested.store(false, std::memory_order_release);
+  g_listen_fd.store(listen_fd, std::memory_order_release);
+  ::signal(SIGPIPE, SIG_IGN);
+  ::signal(SIGINT, handle_signal);
+  ::signal(SIGTERM, handle_signal);
+
+  const double ready_s =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - t_start).count();
+  if (!cfg.quiet) {
+    std::fprintf(stderr,
+                 "[glitter-sparkscore] listening on http://%s:%u in %.2fs "
+                 "(model=%s, arch=nemotron, layout=%s, prec=%s, packs=%s, max_concurrent=%u)\n",
+                 cfg.host.c_str(), cfg.port, ready_s, cfg.model_id.c_str(), layout.c_str(),
+                 precision.c_str(), packs_enabled ? "on" : "off", cfg.max_concurrent);
+    std::fflush(stderr);
+  }
+
+  while (!g_stop_requested.load(std::memory_order_acquire)) {
+    sockaddr_in peer{};
+    socklen_t peer_len = sizeof(peer);
+    const int client_fd = ::accept(listen_fd, reinterpret_cast<sockaddr*>(&peer), &peer_len);
+    if (client_fd < 0) {
+      if (errno == EINTR) continue;
+      if (g_stop_requested.load(std::memory_order_acquire)) break;
+      continue;
+    }
+    std::thread(serve_connection, client_fd, &server, cfg.max_body_bytes).detach();
+  }
+
+  const int fd = g_listen_fd.exchange(-1, std::memory_order_acq_rel);
+  if (fd >= 0) ::close(fd);
+  sched.stop();
+  return 0;
+}
+#endif  // GLITTER_HAS_CUDA
+
 void print_serve_usage() {
   std::fprintf(stderr,
                "Usage: glitter serve-sparkscore --model <pack_dir> [options]\n"
@@ -1690,7 +3189,8 @@ void print_serve_usage() {
                "  --model-id <id>                Canonical model name (default: sparkscore-d3)\n"
                "  --alias <name>                 Model alias (repeatable; replaces defaults)\n"
                "  --temperature <spec>           Scalar or choice=1.636,noul=2.366,score=1.588\n"
-               "  --precision <w4a4|w4a8>        Activation precision (default: w4a4)\n"
+               "  --precision <w4a4|w4a8|mixed>  Activation precision (default: w4a4)\n"
+               "  --layout <accuracy|throughput> Nemotron state layout (default: accuracy)\n"
                "  --permutation-average          Score forward+reversed option order\n"
                "  --per-question-context <N>     Max tokens per question (default: 32768)\n"
                "  --per-request-context <N>      Max tokens per request (default: 65536)\n"
@@ -1764,6 +3264,11 @@ bool parse_temperature_spec(std::string_view spec, TemperatureConfig& out, std::
 }
 
 int run_http_server(const HttpServerConfig& cfg) {
+#if GLITTER_HAS_CUDA
+  if (std::filesystem::is_regular_file(std::filesystem::path(cfg.pack_path) / "nemotron.glit")) {
+    return run_nemotron_http_server(cfg);
+  }
+#endif
   const auto t_start = std::chrono::steady_clock::now();
   std::string err;
 
@@ -1955,6 +3460,7 @@ int serve_cli_main(int argc, char** argv) {
       const char* v = need_val(i, a);
       if (!v) return 2;
       cfg.model_id = v;
+      cfg.model_id_explicit = true;
     } else if (a == "--alias") {
       const char* v = need_val(i, a);
       if (!v) return 2;
@@ -1975,12 +3481,18 @@ int serve_cli_main(int argc, char** argv) {
       const char* v = need_val(i, a);
       if (!v) return 2;
       const std::string pl = to_lower_ascii(v);
+      cfg.precision_name = pl;
       if (pl == "w4a4") cfg.use_w4a8 = false;
       else if (pl == "w4a8") cfg.use_w4a8 = true;
+      else if (pl == "mixed") cfg.use_w4a8 = false;
       else {
-        std::fprintf(stderr, "[glitter-sparkscore] --precision must be w4a4 or w4a8\n");
+        std::fprintf(stderr, "[glitter-sparkscore] --precision must be w4a4, w4a8, or mixed\n");
         return 2;
       }
+    } else if (a == "--layout") {
+      const char* v = need_val(i, a);
+      if (!v) return 2;
+      cfg.layout = to_lower_ascii(v);
     } else if (a == "--permutation-average") {
       cfg.permutation_average = true;
     } else if (a == "--per-question-context") {
@@ -2011,8 +3523,10 @@ int serve_cli_main(int argc, char** argv) {
       const char* v = need_val(i, a);
       if (!v) return 2;
       cfg.packs = std::atoi(v);
+      cfg.packs_explicit = true;
     } else if (a == "--no-packs") {
       cfg.packs = 0;
+      cfg.packs_explicit = true;
     } else if (a == "--store-gb") {
       const char* v = need_val(i, a);
       if (!v) return 2;

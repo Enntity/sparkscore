@@ -868,7 +868,21 @@ std::uint32_t build_mrope_positions(
 
 // ── VisionEncoder implementation ─────────────────────────────────────────────
 
-VisionEncoder::~VisionEncoder() { free_workspace(); }
+VisionEncoder::~VisionEncoder() {
+  free_workspace();
+  free_fp8_weights();
+}
+
+void VisionEncoder::free_fp8_weights() {
+#if GLITTER_HAS_CUDA
+  if (fp8_weight_slab_) {
+    cudaFree(fp8_weight_slab_);
+    fp8_weight_slab_ = nullptr;
+  }
+  d_unit_scale_ = nullptr;
+#endif
+  fp8_ready_ = false;
+}
 
 void VisionEncoder::free_workspace() {
 #if GLITTER_HAS_CUDA
@@ -888,6 +902,7 @@ bool VisionEncoder::bind_weights(const VisionConfig& cfg,
                                  std::string* err_out) {
   cfg_ = cfg;
   loaded_ = false;
+  free_fp8_weights();
   auto get = [&](const std::string& name) -> void* {
     auto it = tensor_ptrs.find(name);
     return (it != tensor_ptrs.end()) ? it->second : nullptr;
@@ -934,6 +949,75 @@ bool VisionEncoder::bind_weights(const VisionConfig& cfg,
     if (err_out) *err_out = "VisionEncoder: incomplete merger weights";
     return false;
   }
+
+#if GLITTER_HAS_CUDA
+  // Quantize all 27-block ViT & merger linear weights BF16 -> FP8 E4M3 once on GPU (~15 ms).
+  const std::size_t H = cfg_.hidden_size;
+  const std::size_t I = cfg_.intermediate_size;
+  const std::size_t merge_in =
+      static_cast<std::size_t>(cfg_.spatial_merge_size) * cfg_.spatial_merge_size * H;
+  const std::size_t out_h = cfg_.out_hidden_size;
+  if ((H % 16u) == 0u && (I % 16u) == 0u && (merge_in % 16u) == 0u && (out_h % 16u) == 0u) {
+    std::size_t off = 0;
+    auto res = [&](std::size_t bytes) {
+      const std::size_t cur = off;
+      off = align256(off + bytes);
+      return cur;
+    };
+    const std::size_t o_unit = res(sizeof(float));
+    const std::size_t num_scales = static_cast<std::size_t>(cfg_.depth) * 4u + 2u;
+    const std::size_t o_scales = res(num_scales * sizeof(float));
+    struct OffSet {
+      std::size_t qkv, proj, fc1, fc2;
+    };
+    std::vector<OffSet> boffs(cfg_.depth);
+    for (std::uint32_t i = 0; i < cfg_.depth; ++i) {
+      boffs[i].qkv = res(3u * H * H);
+      boffs[i].proj = res(H * H);
+      boffs[i].fc1 = res(I * H);
+      boffs[i].fc2 = res(H * I);
+    }
+    const std::size_t o_mfc1 = res(merge_in * merge_in);
+    const std::size_t o_mfc2 = res(out_h * merge_in);
+
+    if (cudaMalloc(&fp8_weight_slab_, off) == cudaSuccess) {
+      auto* base = static_cast<unsigned char*>(fp8_weight_slab_);
+      d_unit_scale_ = reinterpret_cast<float*>(base + o_unit);
+      const float one = 1.0f;
+      cudaMemcpy(d_unit_scale_, &one, sizeof(float), cudaMemcpyHostToDevice);
+      auto* scales = reinterpret_cast<float*>(base + o_scales);
+      std::size_t si = 0;
+      for (std::uint32_t i = 0; i < cfg_.depth; ++i) {
+        auto& b = blocks_[i];
+        b.qkv_w_fp8 = base + boffs[i].qkv;
+        b.qkv_s_fp8 = &scales[si++];
+        launch_vision_quant_weight_bf16_to_fp8(b.qkv_w, b.qkv_w_fp8, b.qkv_s_fp8, 3u * H * H,
+                                               nullptr);
+        b.proj_w_fp8 = base + boffs[i].proj;
+        b.proj_s_fp8 = &scales[si++];
+        launch_vision_quant_weight_bf16_to_fp8(b.proj_w, b.proj_w_fp8, b.proj_s_fp8, H * H,
+                                               nullptr);
+        b.fc1_w_fp8 = base + boffs[i].fc1;
+        b.fc1_s_fp8 = &scales[si++];
+        launch_vision_quant_weight_bf16_to_fp8(b.fc1_w, b.fc1_w_fp8, b.fc1_s_fp8, I * H, nullptr);
+        b.fc2_w_fp8 = base + boffs[i].fc2;
+        b.fc2_s_fp8 = &scales[si++];
+        launch_vision_quant_weight_bf16_to_fp8(b.fc2_w, b.fc2_w_fp8, b.fc2_s_fp8, H * I, nullptr);
+      }
+      merger_fc1_w_fp8_ = base + o_mfc1;
+      merger_fc1_s_fp8_ = &scales[si++];
+      launch_vision_quant_weight_bf16_to_fp8(merger_fc1_w_, merger_fc1_w_fp8_, merger_fc1_s_fp8_,
+                                             merge_in * merge_in, nullptr);
+      merger_fc2_w_fp8_ = base + o_mfc2;
+      merger_fc2_s_fp8_ = &scales[si++];
+      launch_vision_quant_weight_bf16_to_fp8(merger_fc2_w_, merger_fc2_w_fp8_, merger_fc2_s_fp8_,
+                                             out_h * merge_in, nullptr);
+      cudaDeviceSynchronize();
+      fp8_ready_ = true;
+    }
+  }
+#endif
+
   loaded_ = true;
   return true;
 }
@@ -954,8 +1038,8 @@ bool VisionEncoder::ensure_workspace(std::uint32_t need_patches, std::uint32_t n
     return true;
   }
   free_workspace();
-  ws_patches_ = std::max(need_patches, 2048u);
-  ws_merged_ = std::max(need_merged, 512u);
+  ws_patches_ = std::max((need_patches + 15u) & ~15u, 2048u);
+  ws_merged_ = std::max((need_merged + 15u) & ~15u, 512u);
   ws_rgb_bytes_ = std::max<std::size_t>(need_rgb_bytes, 4ull * 1024ull * 1024ull);
   ws_resize_floats_ = std::max<std::size_t>(need_resize_floats, 4ull * 1024ull * 1024ull);
 
@@ -982,12 +1066,16 @@ bool VisionEncoder::ensure_workspace(std::uint32_t need_patches, std::uint32_t n
   const std::size_t o_h1 = res(P * H * 2u);
   const std::size_t o_h2 = res(P * H * 2u);
   const std::size_t o_qkv = res(P * 3u * H * 2u);
-  const std::size_t o_qr = res(P * H * 2u);
-  const std::size_t o_kr = res(P * H * 2u);
+  const std::size_t o_qr = res(P * cfg_.num_heads * 128u * 2u);  // fits BF16 [H,P,72] or FP8 [H,P,96]
+  const std::size_t o_kr = res(P * cfg_.num_heads * 128u * 2u);
+  const std::size_t o_vr = res(P * cfg_.num_heads * 96u);
+  const std::size_t o_qs = res(P * cfg_.num_heads * sizeof(float));
   const std::size_t o_aout = res(P * H * 2u);
   const std::size_t o_mlp = res(P * I * 2u);
+  const std::size_t o_mlp_fp8 = res(P * I);
   const std::size_t o_min = res(MP * merge_in * 2u);
   const std::size_t o_mfc1 = res(MP * merge_in * 2u);
+  const std::size_t o_mfp8 = res(MP * merge_in);
   const std::size_t o_out = res(MP * cfg_.out_hidden_size * 2u);
 
   cudaError_t ce = cudaMalloc(&ws_slab_, off);
@@ -1008,10 +1096,14 @@ bool VisionEncoder::ensure_workspace(std::uint32_t need_patches, std::uint32_t n
   d_qkv_ = base + o_qkv;
   d_qr_ = base + o_qr;
   d_kr_ = base + o_kr;
+  d_vr_fp8_ = base + o_vr;
+  d_qs_fp8_ = reinterpret_cast<float*>(base + o_qs);
   d_attn_out_ = base + o_aout;
   d_mlp_mid_ = base + o_mlp;
+  d_mlp_mid_fp8_ = base + o_mlp_fp8;
   d_merge_in_ = base + o_min;
   d_merge_fc1_ = base + o_mfc1;
+  d_merge_fp8_ = base + o_mfp8;
   d_out_ = base + o_out;
   return true;
 #endif
@@ -1055,14 +1147,25 @@ bool VisionEncoder::encode_batched(const std::vector<DecodedImage>& images, void
         max_rtmp, static_cast<std::size_t>(img.height) * img.target_w * 3u);
   }
 
-  if (!ensure_workspace(p_total, mp_total, max_rgb, max_rtmp, err_out)) return false;
+  const std::uint32_t p_pad16 = (p_total + 15u) & ~15u;
+  const std::uint32_t mp_pad16 = (mp_total + 15u) & ~15u;
+  if (!ensure_workspace(p_pad16, mp_pad16, max_rgb, max_rtmp, err_out)) return false;
 
   auto s = static_cast<cudaStream_t>(stream);
+  const bool vit_prof = (std::getenv("SPARKSCORE_VIT_PROFILE") != nullptr);
+  cudaEvent_t ve0 = nullptr, ve1 = nullptr;
+  if (vit_prof) {
+    cudaEventCreate(&ve0);
+    cudaEventCreate(&ve1);
+    cudaEventRecord(ve0, s);
+  }
   const std::uint32_t H = cfg_.hidden_size;
   const std::uint32_t I = cfg_.intermediate_size;
   const std::uint32_t patch_dim = 3u * cfg_.temporal_patch_size * cfg_.patch_size * cfg_.patch_size;
   const std::uint32_t grid_n =
       static_cast<std::uint32_t>(std::lround(std::sqrt(static_cast<double>(cfg_.num_position_embeddings))));
+  const bool use_fp8 = fp8_ready_ && (std::getenv("SPARKSCORE_VIT_BF16") == nullptr) &&
+                       cfg_.head_dim == 72u;
 
   // 1. Per-image GPU resize+patchify + GPU bilinear pos_embed + 2D RoPE
   for (std::size_t i = 0; i < images.size(); ++i) {
@@ -1085,56 +1188,98 @@ bool VisionEncoder::encode_batched(const std::vector<DecodedImage>& images, void
 
   // 2. Batched patch_embed GEMM + pos_embed
   if (!launch_cublaslt_bf16_gemm_bias(d_patches_bf16_, patch_embed_w_, patch_embed_b_, d_h1_,
-                                      p_total, H, patch_dim, s)) {
+                                      p_total, H, patch_dim, s, 0.0f)) {
     if (err_out) *err_out = "VisionEncoder patch_embed GEMM failed";
     return false;
   }
   launch_vision_add_inplace(d_h1_, d_pos_interp_, p_total * H, s);
 
-  // 3. 27 ViT blocks: M-agnostic GEMMs/norms batched over p_total, FlashAttn per image
+  // 3. 27 ViT blocks: FP8 E4M3 TC GEMMs (fused bias + beta=1 residual) + FP8 FlashAttn d72!
   for (std::uint32_t bi = 0; bi < cfg_.depth; ++bi) {
     const auto& blk = blocks_[bi];
-    launch_vision_layer_norm(d_h1_, d_h2_, blk.norm1_w, blk.norm1_b, p_total, H,
-                             cfg_.layer_norm_eps, s);
-    if (!launch_cublaslt_bf16_gemm_bias(d_h2_, blk.qkv_w, blk.qkv_b, d_qkv_, p_total, 3u * H, H,
-                                        s)) {
-      if (err_out) *err_out = "VisionEncoder qkv GEMM failed";
-      return false;
-    }
-    for (std::size_t i = 0; i < images.size(); ++i) {
-      const std::uint32_t p_i = images[i].grid_h * images[i].grid_w;
-      const void* qkv_i = static_cast<const unsigned char*>(d_qkv_) +
-                          static_cast<std::size_t>(p_off[i]) * 3u * H * 2u;
-      const void* cos_i = static_cast<const unsigned char*>(d_rope_cos_) +
-                          static_cast<std::size_t>(p_off[i]) * cfg_.head_dim * 2u;
-      const void* sin_i = static_cast<const unsigned char*>(d_rope_sin_) +
-                          static_cast<std::size_t>(p_off[i]) * cfg_.head_dim * 2u;
-      void* out_i =
-          static_cast<unsigned char*>(d_attn_out_) + static_cast<std::size_t>(p_off[i]) * H * 2u;
-      launch_vision_rope_flash_attn_d72(qkv_i, d_qr_, d_kr_, cos_i, sin_i, out_i, p_i,
-                                        cfg_.num_heads, s);
-    }
-    if (!launch_cublaslt_bf16_gemm_bias(d_attn_out_, blk.proj_w, blk.proj_b, d_h2_, p_total, H, H,
-                                        s)) {
-      if (err_out) *err_out = "VisionEncoder proj GEMM failed";
-      return false;
-    }
-    launch_vision_add_inplace(d_h1_, d_h2_, p_total * H, s);
+    if (use_fp8) {
+      launch_vision_layer_norm_fp8(d_h1_, d_h2_, blk.norm1_w, blk.norm1_b, p_total, H,
+                                   cfg_.layer_norm_eps, s);
+      if (!launch_cublaslt_fp8_gemm_bias(d_h2_, d_unit_scale_, blk.qkv_w_fp8, blk.qkv_s_fp8,
+                                         blk.qkv_b, d_qkv_, p_pad16, 3u * H, H, s, 0.0f)) {
+        if (err_out) *err_out = "VisionEncoder FP8 qkv GEMM failed";
+        return false;
+      }
+      for (std::size_t i = 0; i < images.size(); ++i) {
+        const std::uint32_t p_i = images[i].grid_h * images[i].grid_w;
+        const void* qkv_i = static_cast<const unsigned char*>(d_qkv_) +
+                            static_cast<std::size_t>(p_off[i]) * 3u * H * 2u;
+        const void* cos_i = static_cast<const unsigned char*>(d_rope_cos_) +
+                            static_cast<std::size_t>(p_off[i]) * cfg_.head_dim * 2u;
+        const void* sin_i = static_cast<const unsigned char*>(d_rope_sin_) +
+                            static_cast<std::size_t>(p_off[i]) * cfg_.head_dim * 2u;
+        void* out_i =
+            static_cast<unsigned char*>(d_attn_out_) + static_cast<std::size_t>(p_off[i]) * H;
+        launch_vision_rope_flash_attn_fp8_d72(qkv_i, d_qr_, d_kr_, d_vr_fp8_, d_qs_fp8_, cos_i,
+                                              sin_i, out_i, p_i, cfg_.num_heads, s);
+      }
+      // Fused proj + bias + residual add directly into d_h1_!
+      if (!launch_cublaslt_fp8_gemm_bias(d_attn_out_, d_unit_scale_, blk.proj_w_fp8, blk.proj_s_fp8,
+                                         blk.proj_b, d_h1_, p_pad16, H, H, s, 1.0f)) {
+        if (err_out) *err_out = "VisionEncoder FP8 proj GEMM failed";
+        return false;
+      }
 
-    launch_vision_layer_norm(d_h1_, d_h2_, blk.norm2_w, blk.norm2_b, p_total, H,
-                             cfg_.layer_norm_eps, s);
-    if (!launch_cublaslt_bf16_gemm_bias(d_h2_, blk.fc1_w, blk.fc1_b, d_mlp_mid_, p_total, I, H,
-                                        s)) {
-      if (err_out) *err_out = "VisionEncoder fc1 GEMM failed";
-      return false;
+      launch_vision_layer_norm_fp8(d_h1_, d_h2_, blk.norm2_w, blk.norm2_b, p_total, H,
+                                   cfg_.layer_norm_eps, s);
+      if (!launch_cublaslt_fp8_gemm_bias(d_h2_, d_unit_scale_, blk.fc1_w_fp8, blk.fc1_s_fp8,
+                                         blk.fc1_b, d_mlp_mid_, p_pad16, I, H, s, 0.0f)) {
+        if (err_out) *err_out = "VisionEncoder FP8 fc1 GEMM failed";
+        return false;
+      }
+      launch_vision_gelu_tanh_fp8(d_mlp_mid_, d_mlp_mid_fp8_, p_pad16 * I, s);
+      // Fused fc2 + bias + residual add directly into d_h1_!
+      if (!launch_cublaslt_fp8_gemm_bias(d_mlp_mid_fp8_, d_unit_scale_, blk.fc2_w_fp8,
+                                         blk.fc2_s_fp8, blk.fc2_b, d_h1_, p_pad16, H, I, s, 1.0f)) {
+        if (err_out) *err_out = "VisionEncoder FP8 fc2 GEMM failed";
+        return false;
+      }
+    } else {
+      launch_vision_layer_norm(d_h1_, d_h2_, blk.norm1_w, blk.norm1_b, p_total, H,
+                               cfg_.layer_norm_eps, s);
+      if (!launch_cublaslt_bf16_gemm_bias(d_h2_, blk.qkv_w, blk.qkv_b, d_qkv_, p_total, 3u * H, H,
+                                          s, 0.0f)) {
+        if (err_out) *err_out = "VisionEncoder qkv GEMM failed";
+        return false;
+      }
+      for (std::size_t i = 0; i < images.size(); ++i) {
+        const std::uint32_t p_i = images[i].grid_h * images[i].grid_w;
+        const void* qkv_i = static_cast<const unsigned char*>(d_qkv_) +
+                            static_cast<std::size_t>(p_off[i]) * 3u * H * 2u;
+        const void* cos_i = static_cast<const unsigned char*>(d_rope_cos_) +
+                            static_cast<std::size_t>(p_off[i]) * cfg_.head_dim * 2u;
+        const void* sin_i = static_cast<const unsigned char*>(d_rope_sin_) +
+                            static_cast<std::size_t>(p_off[i]) * cfg_.head_dim * 2u;
+        void* out_i =
+            static_cast<unsigned char*>(d_attn_out_) + static_cast<std::size_t>(p_off[i]) * H * 2u;
+        launch_vision_rope_flash_attn_d72(qkv_i, d_qr_, d_kr_, cos_i, sin_i, out_i, p_i,
+                                          cfg_.num_heads, s);
+      }
+      if (!launch_cublaslt_bf16_gemm_bias(d_attn_out_, blk.proj_w, blk.proj_b, d_h1_, p_total, H, H,
+                                          s, 1.0f)) {
+        if (err_out) *err_out = "VisionEncoder proj GEMM failed";
+        return false;
+      }
+
+      launch_vision_layer_norm(d_h1_, d_h2_, blk.norm2_w, blk.norm2_b, p_total, H,
+                               cfg_.layer_norm_eps, s);
+      if (!launch_cublaslt_bf16_gemm_bias(d_h2_, blk.fc1_w, blk.fc1_b, d_mlp_mid_, p_total, I, H,
+                                          s, 0.0f)) {
+        if (err_out) *err_out = "VisionEncoder fc1 GEMM failed";
+        return false;
+      }
+      launch_vision_gelu_tanh(d_mlp_mid_, p_total * I, s);
+      if (!launch_cublaslt_bf16_gemm_bias(d_mlp_mid_, blk.fc2_w, blk.fc2_b, d_h1_, p_total, H, I,
+                                          s, 1.0f)) {
+        if (err_out) *err_out = "VisionEncoder fc2 GEMM failed";
+        return false;
+      }
     }
-    launch_vision_gelu_tanh(d_mlp_mid_, p_total * I, s);
-    if (!launch_cublaslt_bf16_gemm_bias(d_mlp_mid_, blk.fc2_w, blk.fc2_b, d_h2_, p_total, H, I,
-                                        s)) {
-      if (err_out) *err_out = "VisionEncoder fc2 GEMM failed";
-      return false;
-    }
-    launch_vision_add_inplace(d_h1_, d_h2_, p_total * H, s);
   }
 
   // 4. Final merger: batched per-patch norm -> per-image 2x2 merge -> batched fc1 + GELU + fc2!
@@ -1149,16 +1294,49 @@ bool VisionEncoder::encode_batched(const std::vector<DecodedImage>& images, void
     launch_vision_spatial_merge(src_i, dst_i, images[i].grid_h, images[i].grid_w, H,
                                 cfg_.spatial_merge_size, s);
   }
-  if (!launch_cublaslt_bf16_gemm_bias(d_merge_in_, merger_fc1_w_, merger_fc1_b_, d_merge_fc1_,
-                                      mp_total, merge_in, merge_in, s)) {
-    if (err_out) *err_out = "VisionEncoder merger fc1 GEMM failed";
-    return false;
+  if (use_fp8) {
+    if (mp_pad16 > mp_total) {
+      cudaMemsetAsync(static_cast<unsigned char*>(d_merge_fp8_) +
+                          static_cast<std::size_t>(mp_total) * merge_in,
+                      0, static_cast<std::size_t>(mp_pad16 - mp_total) * merge_in, s);
+    }
+    launch_vision_bf16_to_fp8(d_merge_in_, d_merge_fp8_, mp_total * merge_in, s);
+    if (!launch_cublaslt_fp8_gemm_bias(d_merge_fp8_, d_unit_scale_, merger_fc1_w_fp8_,
+                                       merger_fc1_s_fp8_, merger_fc1_b_, d_merge_fc1_, mp_pad16,
+                                       merge_in, merge_in, s, 0.0f)) {
+      if (err_out) *err_out = "VisionEncoder FP8 merger fc1 GEMM failed";
+      return false;
+    }
+    launch_vision_gelu_tanh_fp8(d_merge_fc1_, d_merge_fp8_, mp_pad16 * merge_in, s);
+    if (!launch_cublaslt_fp8_gemm_bias(d_merge_fp8_, d_unit_scale_, merger_fc2_w_fp8_,
+                                       merger_fc2_s_fp8_, merger_fc2_b_, d_out_, mp_pad16,
+                                       cfg_.out_hidden_size, merge_in, s, 0.0f)) {
+      if (err_out) *err_out = "VisionEncoder FP8 merger fc2 GEMM failed";
+      return false;
+    }
+  } else {
+    if (!launch_cublaslt_bf16_gemm_bias(d_merge_in_, merger_fc1_w_, merger_fc1_b_, d_merge_fc1_,
+                                        mp_total, merge_in, merge_in, s, 0.0f)) {
+      if (err_out) *err_out = "VisionEncoder merger fc1 GEMM failed";
+      return false;
+    }
+    launch_vision_gelu_tanh(d_merge_fc1_, mp_total * merge_in, s);
+    if (!launch_cublaslt_bf16_gemm_bias(d_merge_fc1_, merger_fc2_w_, merger_fc2_b_, d_out_,
+                                        mp_total, cfg_.out_hidden_size, merge_in, s, 0.0f)) {
+      if (err_out) *err_out = "VisionEncoder merger fc2 GEMM failed";
+      return false;
+    }
   }
-  launch_vision_gelu_tanh(d_merge_fc1_, mp_total * merge_in, s);
-  if (!launch_cublaslt_bf16_gemm_bias(d_merge_fc1_, merger_fc2_w_, merger_fc2_b_, d_out_, mp_total,
-                                      cfg_.out_hidden_size, merge_in, s)) {
-    if (err_out) *err_out = "VisionEncoder merger fc2 GEMM failed";
-    return false;
+
+  if (vit_prof) {
+    cudaEventRecord(ve1, s);
+    cudaEventSynchronize(ve1);
+    float vms = 0.0f;
+    cudaEventElapsedTime(&vms, ve0, ve1);
+    cudaEventDestroy(ve0);
+    cudaEventDestroy(ve1);
+    std::fprintf(stderr, "[vit-prof mode=%s P=%u MP=%u] %.2f ms\n", use_fp8 ? "FP8" : "BF16",
+                 p_total, mp_total, vms);
   }
 
   *out_dev_bf16 = d_out_;

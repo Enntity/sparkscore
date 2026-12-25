@@ -118,15 +118,26 @@ class VisionEncoder {
     void* fc1_b{nullptr};
     void* fc2_w{nullptr};
     void* fc2_b{nullptr};
+    // On-GPU FP8 E4M3 quantized linear weights + per-tensor device scales (built once in bind_weights)
+    void* qkv_w_fp8{nullptr};
+    float* qkv_s_fp8{nullptr};
+    void* proj_w_fp8{nullptr};
+    float* proj_s_fp8{nullptr};
+    void* fc1_w_fp8{nullptr};
+    float* fc1_s_fp8{nullptr};
+    void* fc2_w_fp8{nullptr};
+    float* fc2_s_fp8{nullptr};
   };
 
   [[nodiscard]] bool ensure_workspace(std::uint32_t need_patches, std::uint32_t need_merged,
                                       std::size_t need_rgb_bytes, std::size_t need_resize_floats,
                                       std::string* err_out);
   void free_workspace();
+  void free_fp8_weights();
 
   VisionConfig cfg_{};
   bool loaded_{false};
+  bool fp8_ready_{false};
 
   void* patch_embed_w_{nullptr};
   void* patch_embed_b_{nullptr};
@@ -138,8 +149,14 @@ class VisionEncoder {
   void* merger_fc1_b_{nullptr};
   void* merger_fc2_w_{nullptr};
   void* merger_fc2_b_{nullptr};
+  void* merger_fc1_w_fp8_{nullptr};
+  float* merger_fc1_s_fp8_{nullptr};
+  void* merger_fc2_w_fp8_{nullptr};
+  float* merger_fc2_s_fp8_{nullptr};
 
 #if GLITTER_HAS_CUDA
+  void* fp8_weight_slab_{nullptr};
+  float* d_unit_scale_{nullptr};  // device constant 1.0f for unit-FP8 activations
   void* ws_slab_{nullptr};
   std::uint32_t ws_patches_{0};
   std::uint32_t ws_merged_{0};
@@ -153,20 +170,28 @@ class VisionEncoder {
   void* d_rope_cos_{nullptr};      // [P, 72] BF16
   void* d_rope_sin_{nullptr};      // [P, 72] BF16
   void* d_h1_{nullptr};            // [P, 1152] BF16
-  void* d_h2_{nullptr};            // [P, 1152] BF16
+  void* d_h2_{nullptr};            // [P, 1152] BF16 (or FP8 scratch)
   void* d_qkv_{nullptr};           // [P, 3456] BF16
-  void* d_qr_{nullptr};            // [16, P, 72] BF16
-  void* d_kr_{nullptr};            // [16, P, 72] BF16
-  void* d_attn_out_{nullptr};      // [P, 1152] BF16
+  void* d_qr_{nullptr};            // [16, P, 72] BF16 or [16, P, 96] FP8
+  void* d_kr_{nullptr};            // [16, P, 72] BF16 or [16, P, 96] FP8
+  void* d_vr_fp8_{nullptr};        // [16, P, 96] FP8
+  float* d_qs_fp8_{nullptr};       // [16, P] f32 per-row Q scale
+  void* d_attn_out_{nullptr};      // [P, 1152] BF16 or FP8
   void* d_mlp_mid_{nullptr};       // [P, 4304] BF16
+  void* d_mlp_mid_fp8_{nullptr};   // [P, 4304] FP8
   void* d_merge_in_{nullptr};      // [MP, 4608] BF16
   void* d_merge_fc1_{nullptr};     // [MP, 4608] BF16
+  void* d_merge_fp8_{nullptr};     // [MP, 4608] FP8
   void* d_out_{nullptr};           // [MP, 5120] BF16
 #endif
 };
 
 #if GLITTER_HAS_CUDA
 // ── Vision CUDA kernel launchers (kernels_vision.cu) ─────────────────────────
+
+/// Quantize a BF16 weight matrix `[elems]` into FP8 E4M3 with exact per-tensor scale `amax/448`.
+void launch_vision_quant_weight_bf16_to_fp8(const void* w_bf16, void* w_fp8, float* d_scale_out,
+                                            std::size_t elems, void* stream);
 
 /// 2-pass GPU Catmull-Rom bicubic resize + SigLIP `(x/255 - 0.5)/0.5` normalize + temporal-dup
 /// patchify (`[P, 3, 2, 16, 16]` = `[P, 1536]` BF16). Fast-paths `orig == target` with zero resize!
@@ -186,21 +211,47 @@ void launch_vision_pos_and_rope(const void* pos_embed_bf16, void* pos_out_bf16, 
 /// Cached cuBLASLt BF16 Tensor Core GEMM with fused bias epilogue: `C[M,N] = A[M,K] @ B[N,K]^T + bias[N]`.
 bool launch_cublaslt_bf16_gemm_bias(const void* a_bf16, const void* b_bf16, const void* bias_bf16,
                                     void* c_bf16, std::uint32_t M, std::uint32_t N, std::uint32_t K,
-                                    void* stream);
+                                    void* stream, float beta = 0.0f);
+
+/// Cached cuBLASLt FP8 E4M3 Tensor Core GEMM with fused bias + optional `beta=1.0` residual add.
+bool launch_cublaslt_fp8_gemm_bias(const void* a_fp8, const float* d_a_scale, const void* b_fp8,
+                                   const float* d_b_scale, const void* bias_bf16, void* c_bf16,
+                                   std::uint32_t M, std::uint32_t N, std::uint32_t K, void* stream,
+                                   float beta = 0.0f);
 
 void launch_vision_layer_norm(const void* src_bf16, void* dst_bf16, const void* w_bf16,
                               const void* b_bf16, std::uint32_t rows, std::uint32_t dim, float eps,
                               void* stream);
+
+/// Fused vectorized LayerNorm -> Unit-FP8 E4M3 (`dst_fp8`, scale 1.0f).
+void launch_vision_layer_norm_fp8(const void* src_bf16, void* dst_fp8, const void* w_bf16,
+                                  const void* b_bf16, std::uint32_t rows, std::uint32_t dim,
+                                  float eps, void* stream);
 
 void launch_vision_add_inplace(void* dst_bf16, const void* src_bf16, std::uint32_t n_elems,
                                void* stream);
 
 void launch_vision_gelu_tanh(void* x_bf16, std::uint32_t n_elems, void* stream);
 
+/// Fused `gelu_pytorch_tanh` -> Unit-FP8 E4M3 (`dst_fp8`, scale 1.0f).
+void launch_vision_gelu_tanh_fp8(const void* x_bf16, void* dst_fp8, std::uint32_t n_elems,
+                                 void* stream);
+
+/// Unit-FP8 E4M3 conversion of BF16 buffer.
+void launch_vision_bf16_to_fp8(const void* src_bf16, void* dst_fp8, std::uint32_t n_elems,
+                               void* stream);
+
 void launch_vision_rope_flash_attn_d72(const void* qkv_bf16, void* qr_bf16, void* kr_bf16,
                                        const void* rope_cos_bf16, const void* rope_sin_bf16,
                                        void* out_bf16, std::uint32_t seq, std::uint32_t num_heads,
                                        void* stream);
+
+/// Fused 2D RoPE + E4M3 quant + FP8 E4M3 TC FlashAttention (d=72, `mma.m16n8k32`) -> Unit-FP8 output!
+void launch_vision_rope_flash_attn_fp8_d72(const void* qkv_bf16, void* qr_fp8, void* kr_fp8,
+                                           void* vr_fp8, float* qs_f32, const void* rope_cos_bf16,
+                                           const void* rope_sin_bf16, void* out_fp8,
+                                           std::uint32_t seq, std::uint32_t num_heads,
+                                           void* stream);
 
 void launch_vision_spatial_merge(const void* src_bf16, void* dst_bf16, std::uint32_t grid_h,
                                  std::uint32_t grid_w, std::uint32_t hidden_size,

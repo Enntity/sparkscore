@@ -213,6 +213,8 @@ class SparkScoreEngine {
     float gdn_out_in_scale{0.0f};
 
     void* gdn_ba_w{nullptr};
+    void* gdn_ba_w_fp8{nullptr};
+    float* gdn_ba_w_sc{nullptr};
     void* gdn_conv_w{nullptr};
     float* gdn_a_log{nullptr};
     float* gdn_dt_bias{nullptr};
@@ -318,6 +320,7 @@ class SparkScoreEngine {
   float inv_ga_down_{4.0f};
 
   void* ws_slab_{nullptr};
+  void* gdn_ba_fp8_slab_{nullptr};
   std::uint32_t ws_tokens_{0};
   std::uint32_t ws_heads_{0};
   std::uint32_t ws_branches_{0};
@@ -341,6 +344,8 @@ class SparkScoreEngine {
   float* d_conv_heads_{nullptr};  // [ws_heads_, conv_dim, 4]
   void* d_k_cache_{nullptr};
   void* d_v_cache_{nullptr};
+  float* d_k_scale_{nullptr};
+  float* d_v_scale_{nullptr};
 
   std::uint32_t* d_tok_ids_{nullptr};
   std::uint32_t* d_pos_t_{nullptr};
@@ -368,6 +373,32 @@ class SparkScoreEngine {
   float* d_ro_logits_{nullptr};
   std::uint32_t* d_vis_dst_rows_{nullptr};
   float* d_scalar_one_{nullptr};
+
+  struct D3GraphKey {
+    std::uint32_t m_bucket;
+    std::uint32_t q_bucket;
+    std::uint32_t num_heads;
+    std::uint32_t num_branches;
+    std::uint32_t ro_bucket;
+    std::uint32_t hd_copies;
+    const void* ws_slab;
+    bool operator==(const D3GraphKey& o) const = default;
+  };
+  struct D3GraphKeyHash {
+    std::size_t operator()(const D3GraphKey& k) const noexcept {
+      std::size_t h = static_cast<std::size_t>(k.m_bucket);
+      h = h * 1315423911u ^ k.q_bucket;
+      h = h * 1315423911u ^ k.num_heads;
+      h = h * 1315423911u ^ k.num_branches;
+      h = h * 1315423911u ^ k.ro_bucket;
+      h = h * 1315423911u ^ k.hd_copies;
+      h = h * 1315423911u ^ reinterpret_cast<std::uintptr_t>(k.ws_slab);
+      return h;
+    }
+  };
+  std::unordered_map<D3GraphKey, void*, D3GraphKeyHash> d3_graphs_;
+  std::unordered_map<D3GraphKey, int, D3GraphKeyHash> d3_graph_seen_;
+  void clear_d3_graphs();
 #endif
 };
 

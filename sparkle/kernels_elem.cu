@@ -353,7 +353,7 @@ __device__ __forceinline__ float elem_pow2_scale(float amax, float max_code) {
 //   QUANT_MODE == 0: BF16 output only (`normed_bf16`)
 //   QUANT_MODE == 1: optional BF16 output + packed NVFP4 + 128x4 swizzled scales (handles pad rows!)
 //   QUANT_MODE == 2: optional BF16 output + per-token dynamic E4M3 FP8 (`q_out` + `ag_out`)
-template <int QUANT_MODE>
+template <int QUANT_MODE, bool HAS_ADD = true>
 __global__ void __launch_bounds__(640, 2) residual_add_rms_norm_h5120_kernel(
     __nv_bfloat16* __restrict__ hidden, const __nv_bfloat16* __restrict__ src,
     const __nv_bfloat16* __restrict__ weight, __nv_bfloat16* __restrict__ normed_bf16,
@@ -368,7 +368,7 @@ __global__ void __launch_bounds__(640, 2) residual_add_rms_norm_h5120_kernel(
   constexpr std::uint32_t K_BLKS = 320u;  // 320 % 4 == 0
 
   if (r >= rows) {
-    if constexpr (QUANT_MODE == 1) {
+    if constexpr (QUANT_MODE == 1 || QUANT_MODE == 3) {
       if ((lane & 7u) == 0u) {
         *reinterpret_cast<std::uint32_t*>(s_swz_out + elem_sf_swz(r, tid >> 1, K_BLKS)) = 0u;
       }
@@ -377,29 +377,39 @@ __global__ void __launch_bounds__(640, 2) residual_add_rms_norm_h5120_kernel(
   }
 
   __nv_bfloat16* h_ptr = hidden + static_cast<std::size_t>(r) * H + static_cast<std::size_t>(tid) * 8u;
-  const __nv_bfloat16* s_ptr = src + static_cast<std::size_t>(r) * H + static_cast<std::size_t>(tid) * 8u;
   const __nv_bfloat16* w_ptr = weight + static_cast<std::size_t>(tid) * 8u;
 
   const uint4 hv = *reinterpret_cast<const uint4*>(h_ptr);
-  const uint4 sv = *reinterpret_cast<const uint4*>(s_ptr);
   const unsigned int hw[4] = {hv.x, hv.y, hv.z, hv.w};
-  const unsigned int sw[4] = {sv.x, sv.y, sv.z, sv.w};
 
   float nv[8];
-  unsigned int nhw[4];
   float sum_sq = 0.0f;
+  if constexpr (HAS_ADD) {
+    const __nv_bfloat16* s_ptr = src + static_cast<std::size_t>(r) * H + static_cast<std::size_t>(tid) * 8u;
+    const uint4 sv = *reinterpret_cast<const uint4*>(s_ptr);
+    const unsigned int sw[4] = {sv.x, sv.y, sv.z, sv.w};
+    unsigned int nhw[4];
 #pragma unroll
-  for (int k = 0; k < 4; ++k) {
-    const float2 hf = __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&hw[k]));
-    const float2 sf = __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&sw[k]));
-    const __nv_bfloat162 p = __floats2bfloat162_rn(hf.x + sf.x, hf.y + sf.y);
-    nhw[k] = *reinterpret_cast<const unsigned int*>(&p);
-    const float2 rf = __bfloat1622float2(p);
-    nv[2 * k] = rf.x;
-    nv[2 * k + 1] = rf.y;
-    sum_sq += rf.x * rf.x + rf.y * rf.y;
+    for (int k = 0; k < 4; ++k) {
+      const float2 hf = __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&hw[k]));
+      const float2 sf = __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&sw[k]));
+      const __nv_bfloat162 p = __floats2bfloat162_rn(hf.x + sf.x, hf.y + sf.y);
+      nhw[k] = *reinterpret_cast<const unsigned int*>(&p);
+      const float2 rf = __bfloat1622float2(p);
+      nv[2 * k] = rf.x;
+      nv[2 * k + 1] = rf.y;
+      sum_sq += rf.x * rf.x + rf.y * rf.y;
+    }
+    *reinterpret_cast<uint4*>(h_ptr) = make_uint4(nhw[0], nhw[1], nhw[2], nhw[3]);
+  } else {
+#pragma unroll
+    for (int k = 0; k < 4; ++k) {
+      const float2 rf = __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&hw[k]));
+      nv[2 * k] = rf.x;
+      nv[2 * k + 1] = rf.y;
+      sum_sq += rf.x * rf.x + rf.y * rf.y;
+    }
   }
-  *reinterpret_cast<uint4*>(h_ptr) = make_uint4(nhw[0], nhw[1], nhw[2], nhw[3]);
 
   // 20-warp block reduction
 #pragma unroll
@@ -436,13 +446,15 @@ __global__ void __launch_bounds__(640, 2) residual_add_rms_norm_h5120_kernel(
       y[2 * k + 1] = yf.y;
     }
   }
-  if (normed_bf16 != nullptr) {
-    __nv_bfloat16* out_ptr =
-        normed_bf16 + static_cast<std::size_t>(r) * H + static_cast<std::size_t>(tid) * 8u;
-    *reinterpret_cast<uint4*>(out_ptr) = make_uint4(ow[0], ow[1], ow[2], ow[3]);
+  if constexpr (QUANT_MODE != 3) {
+    if (normed_bf16 != nullptr) {
+      __nv_bfloat16* out_ptr =
+          normed_bf16 + static_cast<std::size_t>(r) * H + static_cast<std::size_t>(tid) * 8u;
+      *reinterpret_cast<uint4*>(out_ptr) = make_uint4(ow[0], ow[1], ow[2], ow[3]);
+    }
   }
 
-  if constexpr (QUANT_MODE == 1) {
+  if constexpr (QUANT_MODE == 1 || QUANT_MODE == 3) {
     float amax = 0.0f;
 #pragma unroll
     for (int k = 0; k < 8; ++k) amax = fmaxf(amax, fabsf(y[k]));
@@ -470,6 +482,39 @@ __global__ void __launch_bounds__(640, 2) residual_add_rms_norm_h5120_kernel(
       packed |= b << (8 * k);
     }
     reinterpret_cast<std::uint32_t*>(q_out + static_cast<std::size_t>(r) * (H >> 1))[tid] = packed;
+    if constexpr (QUANT_MODE == 3) {
+      // Also write per-token dynamic FP8 into normed_bf16 (half the DRAM of BF16 for gdn_ba!)
+      float amax_tok = amax;
+#pragma unroll
+      for (int off = 16; off > 1; off >>= 1) {
+        amax_tok = fmaxf(amax_tok, __shfl_xor_sync(0xffffffffu, amax_tok, off));
+      }
+      if (lane == 0u) warp_sums[warp] = amax_tok;
+      __syncthreads();
+      if (warp == 0u) {
+        float m = (lane < 20u) ? warp_sums[lane] : 0.0f;
+#pragma unroll
+        for (int off = 16; off > 0; off >>= 1) m = fmaxf(m, __shfl_xor_sync(0xffffffffu, m, off));
+        if (lane == 0u) {
+          const float sc = (m > 0.0f) ? (m * (1.0f / 448.0f)) : 1.0f;
+          warp_sums[0] = (m > 0.0f) ? (448.0f / m) : 0.0f;
+          ag_out[r] = sc;
+        }
+      }
+      __syncthreads();
+      const float inv8 = warp_sums[0];
+      unsigned int o[2] = {0u, 0u};
+#pragma unroll
+      for (int k = 0; k < 4; ++k) {
+        unsigned short pair;
+        asm("cvt.rn.satfinite.e4m3x2.f32 %0, %1, %2;"
+            : "=h"(pair)
+            : "f"(y[2 * k + 1] * inv8), "f"(y[2 * k] * inv8));
+        o[k >> 1] |= static_cast<unsigned int>(pair) << (16 * (k & 1));
+      }
+      reinterpret_cast<uint2*>(reinterpret_cast<unsigned char*>(normed_bf16) +
+                               static_cast<std::size_t>(r) * H)[tid] = make_uint2(o[0], o[1]);
+    }
   } else if constexpr (QUANT_MODE == 2) {
     float amax = 0.0f;
 #pragma unroll
@@ -737,12 +782,25 @@ void launch_residual_add_rms_norm(void* hidden_bf16, const void* src_bf16, const
   if (rows == 0) return;
   auto s = static_cast<cudaStream_t>(stream);
   if (dim == 5120u) {
-    pdl_launch(residual_add_rms_norm_h5120_kernel<0>, dim3(rows), dim3(640), 0, s,
-               static_cast<__nv_bfloat16*>(hidden_bf16),
-               static_cast<const __nv_bfloat16*>(src_bf16),
-               static_cast<const __nv_bfloat16*>(weight_bf16),
-               static_cast<__nv_bfloat16*>(output_bf16), static_cast<unsigned char*>(nullptr),
-               static_cast<unsigned char*>(nullptr), static_cast<float*>(nullptr), rows, eps, 1.0f);
+    if (src_bf16 != nullptr) {
+      pdl_launch(residual_add_rms_norm_h5120_kernel<0, true>, dim3(rows), dim3(640), 0, s,
+                 static_cast<__nv_bfloat16*>(hidden_bf16),
+                 static_cast<const __nv_bfloat16*>(src_bf16),
+                 static_cast<const __nv_bfloat16*>(weight_bf16),
+                 static_cast<__nv_bfloat16*>(output_bf16), static_cast<unsigned char*>(nullptr),
+                 static_cast<unsigned char*>(nullptr), static_cast<float*>(nullptr), rows, eps, 1.0f);
+    } else {
+      pdl_launch(residual_add_rms_norm_h5120_kernel<0, false>, dim3(rows), dim3(640), 0, s,
+                 static_cast<__nv_bfloat16*>(hidden_bf16),
+                 static_cast<const __nv_bfloat16*>(nullptr),
+                 static_cast<const __nv_bfloat16*>(weight_bf16),
+                 static_cast<__nv_bfloat16*>(output_bf16), static_cast<unsigned char*>(nullptr),
+                 static_cast<unsigned char*>(nullptr), static_cast<float*>(nullptr), rows, eps, 1.0f);
+    }
+    return;
+  }
+  if (src_bf16 == nullptr) {
+    launch_rms_norm_offset(hidden_bf16, weight_bf16, output_bf16, rows, dim, eps, stream);
     return;
   }
   const std::uint32_t threads = dim < 512u ? 256u : 512u;
@@ -750,6 +808,70 @@ void launch_residual_add_rms_norm(void* hidden_bf16, const void* src_bf16, const
              static_cast<__nv_bfloat16*>(hidden_bf16), static_cast<const __nv_bfloat16*>(src_bf16),
              static_cast<const __nv_bfloat16*>(weight_bf16),
              static_cast<__nv_bfloat16*>(output_bf16), dim, eps);
+}
+
+__global__ void __launch_bounds__(256) quant_rows_bf16_to_fp8_dyn_kernel(
+    const __nv_bfloat16* __restrict__ src, unsigned char* __restrict__ dst,
+    float* __restrict__ scale_out, std::uint32_t cols) {
+  const std::uint32_t r = blockIdx.x;
+  const std::uint32_t tid = threadIdx.x;
+  const __nv_bfloat16* srow = src + static_cast<std::size_t>(r) * cols;
+  unsigned char* drow = dst + static_cast<std::size_t>(r) * cols;
+  float amax = 0.0f;
+  for (std::uint32_t c = tid; c < cols; c += blockDim.x) {
+    amax = fmaxf(amax, fabsf(__bfloat162float(srow[c])));
+  }
+#pragma unroll
+  for (int off = 16; off > 0; off >>= 1) amax = fmaxf(amax, __shfl_xor_sync(0xffffffffu, amax, off));
+  __shared__ float sm[8];
+  const std::uint32_t warp = tid >> 5, lane = tid & 31u;
+  if (lane == 0u) sm[warp] = amax;
+  __syncthreads();
+  if (warp == 0u) {
+    float m = (lane < 8u) ? sm[lane] : 0.0f;
+#pragma unroll
+    for (int off = 4; off > 0; off >>= 1) m = fmaxf(m, __shfl_xor_sync(0xffffffffu, m, off));
+    if (lane == 0u) {
+      scale_out[r] = (m > 0.0f) ? (m * (1.0f / 448.0f)) : 1.0f;
+      sm[0] = (m > 0.0f) ? (448.0f / m) : 0.0f;
+    }
+  }
+  __syncthreads();
+  const float inv = sm[0];
+  for (std::uint32_t c = tid; c < cols; c += blockDim.x) {
+    drow[c] = __nv_fp8_e4m3(__bfloat162float(srow[c]) * inv).__x;
+  }
+}
+
+void launch_quant_rows_bf16_to_fp8_dyn(const void* src_bf16, void* dst_fp8, float* dst_scale,
+                                       std::uint32_t rows, std::uint32_t cols, void* stream) {
+  if (rows == 0 || cols == 0) return;
+  quant_rows_bf16_to_fp8_dyn_kernel<<<dim3(rows), dim3(256), 0, static_cast<cudaStream_t>(stream)>>>(
+      static_cast<const __nv_bfloat16*>(src_bf16), static_cast<unsigned char*>(dst_fp8), dst_scale,
+      cols);
+}
+
+void launch_residual_add_rms_norm_quant_fp4_and_fp8(
+    void* hidden_bf16, const void* src_bf16, const void* weight_bf16, void* fp8_out, float* fp8_ag,
+    void* q_fp4_out, void* s_swz_out, std::uint32_t rows, std::uint32_t dim, float eps,
+    float inv_g_a, void* stream) {
+  if (rows == 0) return;
+  auto s = static_cast<cudaStream_t>(stream);
+  (void)dim;
+  const std::uint32_t m_pad = (rows + 127u) & ~127u;
+  if (src_bf16 != nullptr) {
+    pdl_launch(residual_add_rms_norm_h5120_kernel<3, true>, dim3(m_pad), dim3(640), 0, s,
+               static_cast<__nv_bfloat16*>(hidden_bf16), static_cast<const __nv_bfloat16*>(src_bf16),
+               static_cast<const __nv_bfloat16*>(weight_bf16),
+               static_cast<__nv_bfloat16*>(fp8_out), static_cast<unsigned char*>(q_fp4_out),
+               static_cast<unsigned char*>(s_swz_out), fp8_ag, rows, eps, inv_g_a);
+  } else {
+    pdl_launch(residual_add_rms_norm_h5120_kernel<3, false>, dim3(m_pad), dim3(640), 0, s,
+               static_cast<__nv_bfloat16*>(hidden_bf16), static_cast<const __nv_bfloat16*>(nullptr),
+               static_cast<const __nv_bfloat16*>(weight_bf16),
+               static_cast<__nv_bfloat16*>(fp8_out), static_cast<unsigned char*>(q_fp4_out),
+               static_cast<unsigned char*>(s_swz_out), fp8_ag, rows, eps, inv_g_a);
+  }
 }
 
 void launch_residual_add_rms_norm_quant_fp4_swz(void* hidden_bf16, const void* src_bf16,
@@ -761,12 +883,21 @@ void launch_residual_add_rms_norm_quant_fp4_swz(void* hidden_bf16, const void* s
   auto s = static_cast<cudaStream_t>(stream);
   (void)dim;
   const std::uint32_t m_pad = (rows + 127u) & ~127u;
-  pdl_launch(residual_add_rms_norm_h5120_kernel<1>, dim3(m_pad), dim3(640), 0, s,
-             static_cast<__nv_bfloat16*>(hidden_bf16), static_cast<const __nv_bfloat16*>(src_bf16),
-             static_cast<const __nv_bfloat16*>(weight_bf16),
-             static_cast<__nv_bfloat16*>(opt_normed_bf16), static_cast<unsigned char*>(q_out),
-             static_cast<unsigned char*>(s_swz_out), static_cast<float*>(nullptr), rows, eps,
-             inv_g_a);
+  if (src_bf16 != nullptr) {
+    pdl_launch(residual_add_rms_norm_h5120_kernel<1, true>, dim3(m_pad), dim3(640), 0, s,
+               static_cast<__nv_bfloat16*>(hidden_bf16), static_cast<const __nv_bfloat16*>(src_bf16),
+               static_cast<const __nv_bfloat16*>(weight_bf16),
+               static_cast<__nv_bfloat16*>(opt_normed_bf16), static_cast<unsigned char*>(q_out),
+               static_cast<unsigned char*>(s_swz_out), static_cast<float*>(nullptr), rows, eps,
+               inv_g_a);
+  } else {
+    pdl_launch(residual_add_rms_norm_h5120_kernel<1, false>, dim3(m_pad), dim3(640), 0, s,
+               static_cast<__nv_bfloat16*>(hidden_bf16), static_cast<const __nv_bfloat16*>(nullptr),
+               static_cast<const __nv_bfloat16*>(weight_bf16),
+               static_cast<__nv_bfloat16*>(opt_normed_bf16), static_cast<unsigned char*>(q_out),
+               static_cast<unsigned char*>(s_swz_out), static_cast<float*>(nullptr), rows, eps,
+               inv_g_a);
+  }
 }
 
 void launch_residual_add_rms_norm_quant_fp8_dyn(void* hidden_bf16, const void* src_bf16,
@@ -776,11 +907,19 @@ void launch_residual_add_rms_norm_quant_fp8_dyn(void* hidden_bf16, const void* s
   if (rows == 0) return;
   auto s = static_cast<cudaStream_t>(stream);
   (void)dim;
-  pdl_launch(residual_add_rms_norm_h5120_kernel<2>, dim3(rows), dim3(640), 0, s,
-             static_cast<__nv_bfloat16*>(hidden_bf16), static_cast<const __nv_bfloat16*>(src_bf16),
-             static_cast<const __nv_bfloat16*>(weight_bf16),
-             static_cast<__nv_bfloat16*>(opt_normed_bf16), static_cast<unsigned char*>(q_fp8_out),
-             static_cast<unsigned char*>(nullptr), ag_out, rows, eps, 1.0f);
+  if (src_bf16 != nullptr) {
+    pdl_launch(residual_add_rms_norm_h5120_kernel<2, true>, dim3(rows), dim3(640), 0, s,
+               static_cast<__nv_bfloat16*>(hidden_bf16), static_cast<const __nv_bfloat16*>(src_bf16),
+               static_cast<const __nv_bfloat16*>(weight_bf16),
+               static_cast<__nv_bfloat16*>(opt_normed_bf16), static_cast<unsigned char*>(q_fp8_out),
+               static_cast<unsigned char*>(nullptr), ag_out, rows, eps, 1.0f);
+  } else {
+    pdl_launch(residual_add_rms_norm_h5120_kernel<2, false>, dim3(rows), dim3(640), 0, s,
+               static_cast<__nv_bfloat16*>(hidden_bf16), static_cast<const __nv_bfloat16*>(nullptr),
+               static_cast<const __nv_bfloat16*>(weight_bf16),
+               static_cast<__nv_bfloat16*>(opt_normed_bf16), static_cast<unsigned char*>(q_fp8_out),
+               static_cast<unsigned char*>(nullptr), ag_out, rows, eps, 1.0f);
+  }
 }
 
 void launch_gated_rms_norm_quant_fp8_dyn(const void* input_bf16, const void* gate_bf16,

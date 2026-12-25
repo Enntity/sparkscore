@@ -15,9 +15,12 @@ struct HttpServerConfig {
   std::string host{"0.0.0.0"};
   std::uint16_t port{8015};
   std::string model_id{"sparkscore-d3"};
+  bool model_id_explicit{false};
   std::vector<std::string> aliases{"sparkscore-latest", "jev-latest"};
   TemperatureConfig temperature{};
   bool use_w4a8{false};
+  std::string precision_name;  // optional explicit --precision (w4a4|w4a8|mixed)
+  std::string layout;          // Nemotron layout: accuracy | throughput
   bool permutation_average{false};
   std::uint32_t per_question_context{32768};
   std::uint32_t per_request_context{65536};
@@ -26,6 +29,7 @@ struct HttpServerConfig {
   std::size_t max_body_bytes{33554432};  // 32 MiB
   std::uint32_t max_concurrent{16};
   std::int32_t packs{8};  // 0 = off; >0 = enabled
+  bool packs_explicit{false};
   double store_gb{0.0};
   std::string store_dir;
   double store_disk_gb{0.0};

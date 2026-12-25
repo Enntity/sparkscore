@@ -179,6 +179,64 @@ __global__ void __launch_bounds__(32) unpack_pack_kv_fp8_d256_kernel(
   reinterpret_cast<uint4*>(dst)[lane] = make_uint4(ow[0], ow[1], ow[2], ow[3]);
 }
 
+// Save paged dynamic-FP8 K/V + scales -> flat FP8 pack (direct 8B/lane copy + 1 float scale!)
+__global__ void __launch_bounds__(32) save_pack_kv_unit_fp8_d256_kernel(
+    const unsigned char* __restrict__ k_cache_fp8, const unsigned char* __restrict__ v_cache_fp8,
+    const float* __restrict__ k_scale_cache, const float* __restrict__ v_scale_cache,
+    const int* __restrict__ block_table, unsigned char* __restrict__ k_fp8,
+    unsigned char* __restrict__ v_fp8, float* __restrict__ k_scale, float* __restrict__ v_scale,
+    std::uint32_t num_tokens, std::uint32_t nkv, std::uint32_t block_size) {
+  glitter_pdl_enter();
+  const std::uint32_t tok = blockIdx.x;
+  const std::uint32_t hk = blockIdx.y;
+  if (tok >= num_tokens) return;
+  const bool is_v = (hk >= nkv);
+  const std::uint32_t kvh = is_v ? (hk - nkv) : hk;
+  const std::uint32_t lane = threadIdx.x & 31u;
+
+  const int phys = block_table[tok / block_size];
+  const std::uint32_t boff = tok % block_size;
+  const std::size_t cache_sc_off =
+      (static_cast<std::size_t>(phys) * block_size + boff) * nkv + kvh;
+  const std::size_t cache_off = cache_sc_off * 256u;
+  const std::size_t sc_idx = static_cast<std::size_t>(tok) * nkv + kvh;
+  if (lane == 0u) {
+    (is_v ? v_scale : k_scale)[sc_idx] = (is_v ? v_scale_cache : k_scale_cache)[cache_sc_off];
+  }
+  const unsigned char* src = (is_v ? v_cache_fp8 : k_cache_fp8) + cache_off;
+  unsigned char* dst = (is_v ? v_fp8 : k_fp8) + sc_idx * 256u;
+  reinterpret_cast<uint2*>(dst)[lane] = reinterpret_cast<const uint2*>(src)[lane];
+}
+
+// Unpack flat FP8 pack (exact per-token scales!) -> paged dynamic-FP8 K/V cache (zero math!)
+__global__ void __launch_bounds__(32) unpack_pack_kv_unit_fp8_d256_kernel(
+    const unsigned char* __restrict__ k_fp8, const unsigned char* __restrict__ v_fp8,
+    const float* __restrict__ k_scale, const float* __restrict__ v_scale,
+    unsigned char* __restrict__ k_cache_fp8, unsigned char* __restrict__ v_cache_fp8,
+    float* __restrict__ k_scale_cache, float* __restrict__ v_scale_cache,
+    int base_block, std::uint32_t num_tokens, std::uint32_t nkv, std::uint32_t block_size) {
+  glitter_pdl_enter();
+  const std::uint32_t tok = blockIdx.x;
+  const std::uint32_t hk = blockIdx.y;
+  if (tok >= num_tokens) return;
+  const bool is_v = (hk >= nkv);
+  const std::uint32_t kvh = is_v ? (hk - nkv) : hk;
+  const std::uint32_t lane = threadIdx.x & 31u;
+
+  const std::size_t sc_idx = static_cast<std::size_t>(tok) * nkv + kvh;
+  const unsigned char* src = (is_v ? v_fp8 : k_fp8) + sc_idx * 256u;
+  const int phys = base_block + static_cast<int>(tok / block_size);
+  const std::uint32_t boff = tok % block_size;
+  const std::size_t cache_sc_off =
+      (static_cast<std::size_t>(phys) * block_size + boff) * nkv + kvh;
+  const std::size_t cache_off = cache_sc_off * 256u;
+  if (lane == 0u) {
+    (is_v ? v_scale_cache : k_scale_cache)[cache_sc_off] = (is_v ? v_scale : k_scale)[sc_idx];
+  }
+  unsigned char* dst = (is_v ? v_cache_fp8 : k_cache_fp8) + cache_off;
+  reinterpret_cast<uint2*>(dst)[lane] = reinterpret_cast<const uint2*>(src)[lane];
+}
+
 }  // namespace
 
 void launch_save_pack_gdn_fp8(const float* h_f32, const float* conv_f32, unsigned char* h_fp8,
@@ -211,6 +269,33 @@ void launch_unpack_pack_kv_fp8(const unsigned char* k_fp8, const unsigned char* 
   pdl_launch(unpack_pack_kv_fp8_d256_kernel, dim3(num_tokens, nkv * 2u), dim3(32), 0, s, k_fp8,
              v_fp8, k_scale, v_scale, static_cast<__nv_bfloat16*>(k_cache),
              static_cast<__nv_bfloat16*>(v_cache), base_block, num_tokens, nkv, block_size);
+}
+
+void launch_save_pack_kv_unit_fp8(const void* k_cache_fp8, const void* v_cache_fp8,
+                                  const float* k_scale_cache, const float* v_scale_cache,
+                                  const int* block_table, unsigned char* k_fp8,
+                                  unsigned char* v_fp8, float* k_scale, float* v_scale,
+                                  std::uint32_t num_tokens, std::uint32_t nkv,
+                                  std::uint32_t block_size, void* stream) {
+  if (num_tokens == 0) return;
+  auto s = static_cast<cudaStream_t>(stream);
+  pdl_launch(save_pack_kv_unit_fp8_d256_kernel, dim3(num_tokens, nkv * 2u), dim3(32), 0, s,
+             static_cast<const unsigned char*>(k_cache_fp8),
+             static_cast<const unsigned char*>(v_cache_fp8), k_scale_cache, v_scale_cache,
+             block_table, k_fp8, v_fp8, k_scale, v_scale, num_tokens, nkv, block_size);
+}
+
+void launch_unpack_pack_kv_unit_fp8(const unsigned char* k_fp8, const unsigned char* v_fp8,
+                                    const float* k_scale, const float* v_scale, void* k_cache_fp8,
+                                    void* v_cache_fp8, float* k_scale_cache, float* v_scale_cache,
+                                    int base_block, std::uint32_t num_tokens, std::uint32_t nkv,
+                                    std::uint32_t block_size, void* stream) {
+  if (num_tokens == 0) return;
+  auto s = static_cast<cudaStream_t>(stream);
+  pdl_launch(unpack_pack_kv_unit_fp8_d256_kernel, dim3(num_tokens, nkv * 2u), dim3(32), 0, s,
+             k_fp8, v_fp8, k_scale, v_scale, static_cast<unsigned char*>(k_cache_fp8),
+             static_cast<unsigned char*>(v_cache_fp8), k_scale_cache, v_scale_cache, base_block,
+             num_tokens, nkv, block_size);
 }
 
 }  // namespace glitter::sparkscore

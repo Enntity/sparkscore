@@ -36,16 +36,33 @@ void launch_quant_fp8_static(const void* x_bf16, void* q_out, std::uint32_t M, s
                              float inv_scale, void* stream);
 
 /// Row-invariant deterministic (`splitK=1`, fixed algo per `(N, K, bucket)`) cuBLASLt NVFP4 GEMM:
-/// `out[M, N] = alpha * (act_fp4 @ w_fp4^T)` with `128x4` swizzled `VEC16_UE4M3` scales.
+/// `out[M, N] = alpha * (act_fp4 @ w_fp4^T) + beta * out[M, N]` with `128x4` swizzled `VEC16_UE4M3` scales.
 bool launch_cublaslt_nvfp4_gemm(const void* act_fp4, const void* act_sf, const void* w_fp4,
                                 const void* w_sf, float alpha, void* out_bf16, std::uint32_t M,
-                                std::uint32_t N, std::uint32_t K, void* stream, std::uint8_t group = 0);
+                                std::uint32_t N, std::uint32_t K, void* stream,
+                                std::uint8_t group = 0, float beta = 0.0f);
 
 /// Row-invariant deterministic (`splitK=1`, fixed algo per `(N, K, bucket)`) cuBLASLt FP8 GEMM:
-/// `out[M, N] = alpha * (act_fp8 @ w_fp8^T)` with scalar FP32 scales (`SCALAR_32F`).
+/// `out[M, N] = alpha * (act_fp8 @ w_fp8^T) + beta * out[M, N]` with scalar FP32 scales (`SCALAR_32F`).
 bool launch_cublaslt_fp8_gemm(const void* act_fp8, const void* w_fp8, const float* d_w_scale,
                               const float* d_a_scale, float alpha, void* out_bf16, std::uint32_t M,
-                              std::uint32_t N, std::uint32_t K, void* stream, std::uint8_t group = 0);
+                              std::uint32_t N, std::uint32_t K, void* stream,
+                              std::uint8_t group = 0, float beta = 0.0f);
+
+/// SM121 native W4A4 fused gate+up+SiLU*mul -> packed NVFP4 + 128x4 swizzled SF.
+/// Eliminates the [M, 2*I] BF16 intermediate write/read and silu_mul_quant launch.
+void launch_w4a4_fused_gu_silu_nvfp4(const void* a_fp4, const void* a_sf_swz,
+                                     const void* w_gu_fp4, const void* w_gu_sf_swz,
+                                     void* q_out_fp4, void* s_out_swz,
+                                     std::uint32_t M, std::uint32_t I, std::uint32_t K,
+                                     float alpha_gate, float alpha_up, float inv_g_down,
+                                     void* stream);
+
+/// SM121 native weight-stationary small-M (M <= 320) W4A4 -> BF16 GEMM (optional beta=1.0 residual add).
+void launch_w4a4_ws_smallm_bf16(const void* a_fp4, const void* a_sf_swz,
+                                const void* w_fp4, const void* w_sf_swz,
+                                void* y_bf16, std::uint32_t M, std::uint32_t N, std::uint32_t K,
+                                float alpha, float beta, void* stream);
 
 /// Custom W4A4 / W4A8 MLP fused gate+up+SiLU on transposed `[K/2, N]` weights.
 void launch_w4a4_gate_up_silu(const void* x_bf16, const void* gate_w, const void* gate_s,
@@ -77,6 +94,12 @@ void launch_gdn_ba_gates(const void* x_bf16, const void* ba_w_bf16, const float*
                          const float* dt_bias, float* gate_beta_out, std::uint32_t M,
                          std::uint32_t K, std::uint32_t nv, std::uint32_t vheads_per_group,
                          void* stream);
+
+/// NVFP4-input variant of `launch_gdn_ba_gates` (N=96 in 1 CTA, eliminates d_normed_ write!).
+void launch_gdn_ba_gates_nvfp4(const void* a_fp4, const void* a_sf_swz, const void* ba_w_bf16,
+                               const float* a_log, const float* dt_bias, float* gate_beta_out,
+                               std::uint32_t M, std::uint32_t K, float inv_g_a, std::uint32_t nv,
+                               std::uint32_t vheads_per_group, void* stream);
 
 /// Multi-stream varlen causal conv1d + SiLU (`d_conv=4`). Null entries in `init_ptrs` zero-init;
 /// null entries in `state_ptrs` skip final state writeback.
@@ -111,6 +134,18 @@ void launch_gdn_chunk_tc_fp8_init(float* const* h_state_ptrs,
                                   std::uint32_t nv, std::uint32_t kd, std::uint32_t vd,
                                   void* stream);
 
+/// Single-pass 16-warp fused conv1d+SiLU + L2-norm + Chunk-WY GDN + gated-RMSNorm (-> NVFP4 or BF16).
+void launch_gdn_fused_wy16(float* const* h_state_ptrs, const float* const* h_init_f32_ptrs,
+                           const unsigned char* const* h_init_fp8_ptrs,
+                           const float* const* h_init_scale_ptrs, float* const* conv_state_ptrs,
+                           const void* const* conv_init_ptrs, const void* raw_qkvz_bf16,
+                           const void* conv_weight_bf16, const float* gate_beta_f32,
+                           const void* norm_weight_bf16, void* out_bf16, void* out_q_fp4,
+                           void* out_s_swz, const int* cu_seqlens, std::uint32_t batch_size,
+                           std::uint32_t total_tokens, std::uint32_t nk, std::uint32_t nv,
+                           std::uint32_t qkvz_stride, float rms_eps, float inv_g_a, bool fp8_init,
+                           bool fuse_nvfp4, void* stream);
+
 // ── Full-Attention Kernels (kernels_attn.cu) ─────────────────────────────────
 
 /// Fused QKV-gate split + offset-from-1 Q/K RMSNorm + 1D/3D interleaved MRoPE + paged KV scatter.
@@ -128,6 +163,38 @@ void launch_copy_kv_partial_blocks(void* k_cache, void* v_cache, const int* src_
                                    const int* dst_blocks, const int* row_counts,
                                    std::uint32_t num_copies, std::uint32_t nkv, std::uint32_t hd,
                                    std::uint32_t block_size, void* stream);
+
+void launch_fused_attn_qkv_norm_mrope_cache_fp8(
+    const void* qkv_bf16, const void* q_norm_w, const void* k_norm_w,
+    const std::uint32_t* pos_t, const std::uint32_t* pos_h, const std::uint32_t* pos_w,
+    const std::int64_t* slot_mapping, void* q_out, void* gate_out, void* k_cache_fp8,
+    void* v_cache_fp8, float* k_scale_cache, float* v_scale_cache, std::uint32_t num_tokens,
+    std::uint32_t nq, std::uint32_t nkv, std::uint32_t hd, std::uint32_t rotary_dim, float theta,
+    float eps, std::uint32_t block_size, void* stream);
+
+void launch_copy_kv_partial_blocks_fp8(void* k_cache_fp8, void* v_cache_fp8, float* k_scale_cache,
+                                       float* v_scale_cache, const int* src_blocks,
+                                       const int* dst_blocks, const int* row_counts,
+                                       std::uint32_t num_copies, std::uint32_t nkv,
+                                       std::uint32_t hd, std::uint32_t block_size, void* stream);
+
+void launch_prefill_paged_fp8_gqa(const void* q_bf16, const void* k_cache_fp8,
+                                  const void* v_cache_fp8, const float* k_scale_cache,
+                                  const float* v_scale_cache, void* out_bf16,
+                                  const int* const* block_table_ptrs, std::uint32_t batch_size,
+                                  const int* cu_seqlens, const int* kv_lens,
+                                  const int* state_end, std::uint32_t max_q_len, std::uint32_t nq,
+                                  std::uint32_t nkv, float inv_sqrt_d, bool last_row_only,
+                                  void* stream);
+
+/// Same as `launch_prefill_paged_fp8_gqa` with fused `O * sigmoid(gate) -> NVFP4 + 128x4 SF` epilogue!
+void launch_prefill_paged_fp8_gqa_gate_nvfp4(
+    const void* q_bf16, const void* k_cache_fp8, const void* v_cache_fp8,
+    const float* k_scale_cache, const float* v_scale_cache, const void* gate_bf16, void* out_q_fp4,
+    void* out_s_swz, const int* const* block_table_ptrs, std::uint32_t batch_size,
+    const int* cu_seqlens, const int* kv_lens, const int* state_end, std::uint32_t max_q_len,
+    std::uint32_t total_tokens, std::uint32_t nq, std::uint32_t nkv, float inv_sqrt_d,
+    float inv_g_a, void* stream);
 
 /// GQA-packed 128-row FlashAttention-2 with `prefix_bidir` (`state_end`). Automatically uses
 /// cached TMA `CUtensorMap` descriptors on `k_cache`/`v_cache` when `block_size == 16`.
@@ -150,6 +217,19 @@ void launch_rms_norm_offset(const void* input_bf16, const void* weight_bf16, voi
 void launch_residual_add_rms_norm(void* hidden_bf16, const void* src_bf16, const void* weight_bf16,
                                   void* output_bf16, std::uint32_t rows, std::uint32_t dim,
                                   float eps, void* stream);
+
+void launch_gdn_ba_gates_fp8(const void* a_fp8, const float* a_scale, const void* w_fp8,
+                             const float* w_scale, const float* a_log, const float* dt_bias,
+                             float* gate_beta_out, std::uint32_t M, std::uint32_t K,
+                             std::uint32_t nv, std::uint32_t vheads_per_group, void* stream);
+
+void launch_quant_rows_bf16_to_fp8_dyn(const void* src_bf16, void* dst_fp8, float* dst_scale,
+                                       std::uint32_t rows, std::uint32_t cols, void* stream);
+
+void launch_residual_add_rms_norm_quant_fp4_and_fp8(
+    void* hidden_bf16, const void* src_bf16, const void* weight_bf16, void* fp8_out, float* fp8_ag,
+    void* q_fp4_out, void* s_swz_out, std::uint32_t rows, std::uint32_t dim, float eps,
+    float inv_g_a, void* stream);
 
 /// Register-resident `hidden += src; normed -> NVFP4 codes + 128x4 swizzled scales` (zero BF16
 /// `d_normed_` write when `opt_normed_bf16 == nullptr`!). Requires `dim == 5120`.
@@ -221,6 +301,19 @@ void launch_gpu_readout_logits(const void* normed_bf16, const float* readout_f32
                                std::uint32_t hidden_size, void* stream);
 
 // ── FP8 Pack Store Kernels (kernels_pack.cu) ─────────────────────────────────
+
+void launch_save_pack_kv_unit_fp8(const void* k_cache_fp8, const void* v_cache_fp8,
+                                  const float* k_scale_cache, const float* v_scale_cache,
+                                  const int* block_table, unsigned char* k_fp8,
+                                  unsigned char* v_fp8, float* k_scale, float* v_scale,
+                                  std::uint32_t num_tokens, std::uint32_t nkv,
+                                  std::uint32_t block_size, void* stream);
+
+void launch_unpack_pack_kv_unit_fp8(const unsigned char* k_fp8, const unsigned char* v_fp8,
+                                    const float* k_scale, const float* v_scale, void* k_cache_fp8,
+                                    void* v_cache_fp8, float* k_scale_cache, float* v_scale_cache,
+                                    int base_block, std::uint32_t num_tokens, std::uint32_t nkv,
+                                    std::uint32_t block_size, void* stream);
 
 /// Compress one GDN layer's head state `h` (FP32 -> FP8 E4M3 + per-head F32 scale)
 /// and 4-tap conv state (FP32 -> 3-tap BF16) directly into a UMA PackEntry slab.

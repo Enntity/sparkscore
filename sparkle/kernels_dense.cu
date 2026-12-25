@@ -322,10 +322,10 @@ LtCtx& lt_ctx() {
   return ctx;
 }
 
-bool pick_best_lt_algo(LtCtx& ctx, LtAlgoKey key, cublasLtMatmulDesc_t desc,
+bool pick_best_lt_algo(LtCtx& ctx, LtAlgoKey key, std::uint32_t m_rows, cublasLtMatmulDesc_t desc,
                        cublasLtMatrixLayout_t la, cublasLtMatrixLayout_t lb,
                        cublasLtMatrixLayout_t ld, const void* a, const void* b, void* out,
-                       float alpha, cudaStream_t s, cublasLtMatmulAlgo_t& out_algo) {
+                       float alpha, float beta, cudaStream_t s, cublasLtMatmulAlgo_t& out_algo) {
   {
     std::lock_guard<std::mutex> lk(ctx.mu);
     for (const auto& e : ctx.cache) {
@@ -347,47 +347,153 @@ bool pick_best_lt_algo(LtCtx& ctx, LtAlgoKey key, cublasLtMatmulDesc_t desc,
   cublasLtMatmulPreferenceDestroy(pref);
   if (hst != CUBLAS_STATUS_SUCCESS || ret <= 0) return false;
 
-  const float beta = 0.0f;
+  // Never benchmark in-place on live `out` when `beta != 0.0f` (would accumulate residual repeatedly!).
+  void* scratch_out = nullptr;
+  void* bench_out = out;
+  if (beta != 0.0f) {
+    const std::size_t out_bytes = static_cast<std::size_t>(m_rows) * key.n * 2u;
+    if (cudaMalloc(&scratch_out, out_bytes) == cudaSuccess && scratch_out != nullptr) {
+      (void)cudaMemsetAsync(scratch_out, 0, out_bytes, s);
+      bench_out = scratch_out;
+    } else {
+      scratch_out = nullptr;
+    }
+  }
+
   cublasLtMatmulAlgo_t best = cands[0].algo;
+  cublasLtMatmulAlgo_t best_safe = cands[0].algo;
   float best_ms = std::numeric_limits<float>::infinity();
+  float best_safe_ms = std::numeric_limits<float>::infinity();
   bool any_ok = false;
+  bool any_safe_ok = false;
+
+  // Avoid CUDA 13.5 SM121 NVFP4 algo id=67 (drifts Brier/ECE on large M and slows Nemotron down4).
+  const bool allow_id67 = (std::getenv("SPARKSCORE_ALLOW_ID67") != nullptr);
+  const bool allow_splitk = (std::getenv("SPARKSCORE_ALLOW_SPLITK") != nullptr);
+  const bool filter_id67 = !allow_id67 && ((key.kind & 1u) == 0u);
+  // Check if a verified safe sk=1 fallback already exists in cache (e.g. from group 5 prewarm).
+  cublasLtMatmulAlgo_t cached_safe_fb{};
+  bool have_cached_safe_fb = false;
+  if (filter_id67) {
+    std::lock_guard<std::mutex> lk(ctx.mu);
+    for (const auto& e : ctx.cache) {
+      if ((e.first.kind & 3u) == (key.kind & 3u) && e.first.n == key.n && e.first.k == key.k) {
+        int aid = 0;
+        std::size_t aid_sz = 0;
+        (void)cublasLtMatmulAlgoConfigGetAttribute(&e.second, CUBLASLT_ALGO_CONFIG_ID, &aid,
+                                                   sizeof(aid), &aid_sz);
+        if (aid != 67) {
+          cached_safe_fb = e.second;
+          have_cached_safe_fb = true;
+          break;
+        }
+      }
+    }
+  }
+  // Check if any non-id67 candidate is present in heuristics so we never waste boot time timing
+  // banned id=67 candidates!
+  bool has_safe_heur = false;
+  if (filter_id67) {
+    for (int i = 0; i < ret; ++i) {
+      int aid = 0;
+      std::size_t aid_sz = 0;
+      (void)cublasLtMatmulAlgoConfigGetAttribute(&cands[i].algo, CUBLASLT_ALGO_CONFIG_ID, &aid,
+                                                 sizeof(aid), &aid_sz);
+      if (aid != 67) {
+        has_safe_heur = true;
+        break;
+      }
+    }
+  }
+  const bool skip_id67_timing = filter_id67 && (has_safe_heur || have_cached_safe_fb);
 
   cudaEvent_t e0 = nullptr, e1 = nullptr;
   const bool have_ev = (cudaEventCreate(&e0) == cudaSuccess && cudaEventCreate(&e1) == cudaSuccess);
   for (int i = 0; i < ret; ++i) {
     cublasLtMatmulAlgo_t cand = cands[i].algo;
-    // Force splitK = 1 for strict row-invariant determinism across all M!
-    int one = 1;
-    (void)cublasLtMatmulAlgoConfigSetAttribute(&cand, CUBLASLT_ALGO_CONFIG_SPLITK_NUM, &one,
-                                               sizeof(one));
-    if (cublasLtMatmul(ctx.handle, desc, &alpha, a, la, b, lb, &beta, out, ld, out, ld, &cand,
-                       ctx.workspace, kCublasLtWsBytes, s) != CUBLAS_STATUS_SUCCESS) {
+    if (!allow_splitk) {
+      int one = 1;
+      (void)cublasLtMatmulAlgoConfigSetAttribute(&cand, CUBLASLT_ALGO_CONFIG_SPLITK_NUM, &one,
+                                                 sizeof(one));
+    }
+    int aid = 0;
+    std::size_t aid_sz = 0;
+    (void)cublasLtMatmulAlgoConfigGetAttribute(&cand, CUBLASLT_ALGO_CONFIG_ID, &aid, sizeof(aid),
+                                               &aid_sz);
+    const bool is_safe = !filter_id67 || (aid != 67);
+    if (skip_id67_timing && !is_safe) continue;
+    if (cublasLtMatmul(ctx.handle, desc, &alpha, a, la, b, lb, &beta, bench_out, ld, bench_out, ld,
+                       &cand, ctx.workspace, kCublasLtWsBytes, s) != CUBLAS_STATUS_SUCCESS) {
       continue;
     }
     any_ok = true;
     if (!have_ev) {
+      if (is_safe) {
+        best_safe = cand;
+        any_safe_ok = true;
+        break;
+      }
       best = cand;
-      break;
+      continue;
     }
-    (void)cublasLtMatmul(ctx.handle, desc, &alpha, a, la, b, lb, &beta, out, ld, out, ld, &cand,
-                         ctx.workspace, kCublasLtWsBytes, s);
+    (void)cublasLtMatmul(ctx.handle, desc, &alpha, a, la, b, lb, &beta, bench_out, ld, bench_out,
+                         ld, &cand, ctx.workspace, kCublasLtWsBytes, s);
     (void)cudaEventRecord(e0, s);
     for (int t = 0; t < 4; ++t) {
-      (void)cublasLtMatmul(ctx.handle, desc, &alpha, a, la, b, lb, &beta, out, ld, out, ld, &cand,
-                           ctx.workspace, kCublasLtWsBytes, s);
+      (void)cublasLtMatmul(ctx.handle, desc, &alpha, a, la, b, lb, &beta, bench_out, ld, bench_out,
+                           ld, &cand, ctx.workspace, kCublasLtWsBytes, s);
     }
     (void)cudaEventRecord(e1, s);
     if (cudaEventSynchronize(e1) == cudaSuccess) {
       float ms = 0.0f;
-      if (cudaEventElapsedTime(&ms, e0, e1) == cudaSuccess && ms < best_ms) {
-        best_ms = ms;
-        best = cand;
+      if (cudaEventElapsedTime(&ms, e0, e1) == cudaSuccess) {
+        if (ms < best_ms) {
+          best_ms = ms;
+          best = cand;
+        }
+        if (is_safe && ms < best_safe_ms) {
+          best_safe_ms = ms;
+          best_safe = cand;
+          any_safe_ok = true;
+        }
       }
     }
   }
   if (e0) cudaEventDestroy(e0);
   if (e1) cudaEventDestroy(e1);
-  if (!any_ok) return false;
+  if (any_safe_ok) {
+    best = best_safe;
+  } else if (filter_id67 && have_cached_safe_fb &&
+             cublasLtMatmul(ctx.handle, desc, &alpha, a, la, b, lb, &beta, bench_out, ld, bench_out,
+                            ld, &cached_safe_fb, ctx.workspace, kCublasLtWsBytes, s) ==
+                 CUBLAS_STATUS_SUCCESS) {
+    best = cached_safe_fb;
+    any_ok = true;
+  } else if (!any_ok) {
+    // Fallback if all non-id67 heuristics rejected sk=1 and no cached fallback worked: try cands[0].
+    for (int i = 0; i < ret; ++i) {
+      cublasLtMatmulAlgo_t cand = cands[i].algo;
+      if (!allow_splitk) {
+        int one = 1;
+        (void)cublasLtMatmulAlgoConfigSetAttribute(&cand, CUBLASLT_ALGO_CONFIG_SPLITK_NUM, &one,
+                                                   sizeof(one));
+      }
+      if (cublasLtMatmul(ctx.handle, desc, &alpha, a, la, b, lb, &beta, bench_out, ld, bench_out,
+                         ld, &cand, ctx.workspace, kCublasLtWsBytes, s) == CUBLAS_STATUS_SUCCESS) {
+        best = cand;
+        any_ok = true;
+        break;
+      }
+    }
+    if (!any_ok) {
+      if (scratch_out) cudaFree(scratch_out);
+      return false;
+    }
+  }
+  if (scratch_out) {
+    (void)cudaStreamSynchronize(s);
+    cudaFree(scratch_out);
+  }
 
   {
     std::lock_guard<std::mutex> lk(ctx.mu);
@@ -440,14 +546,15 @@ void launch_quant_fp8_static(const void* x_bf16, void* q_out, std::uint32_t M, s
 
 bool launch_cublaslt_nvfp4_gemm(const void* act_fp4, const void* act_sf, const void* w_fp4,
                                 const void* w_sf, float alpha, void* out_bf16, std::uint32_t M,
-                                std::uint32_t N, std::uint32_t K, void* stream, std::uint8_t group) {
+                                std::uint32_t N, std::uint32_t K, void* stream,
+                                std::uint8_t group, float beta) {
   auto& ctx = lt_ctx();
   if (!ctx.ensure_init() || M == 0 || N == 0 || K == 0 || (N % 16u) != 0 || (K % 32u) != 0) {
     return false;
   }
   auto s = static_cast<cudaStream_t>(stream);
-  const LtPlanKey pkey{static_cast<std::uint8_t>(2 * group + 0), M, N, K};
-  const float beta = 0.0f;
+  const std::uint8_t kind = static_cast<std::uint8_t>(4 * group + (beta != 0.0f ? 2 : 0));
+  const LtPlanKey pkey{kind, M, N, K};
 
   // Fast path: reuse cached cuBLASLt descriptors + algo (zero Create/Destroy overhead!)
   {
@@ -495,8 +602,8 @@ bool launch_cublaslt_nvfp4_gemm(const void* act_fp4, const void* act_sf, const v
     destroy_pl();
     return false;
   }
-  if (!pick_best_lt_algo(ctx, LtAlgoKey{static_cast<std::uint8_t>(2 * group + 0), N, K}, pl.desc, pl.la, pl.lb, pl.ld, w_fp4, act_fp4,
-                         out_bf16, alpha, s, pl.algo)) {
+  if (!pick_best_lt_algo(ctx, LtAlgoKey{kind, N, K}, M, pl.desc, pl.la, pl.lb, pl.ld, w_fp4,
+                         act_fp4, out_bf16, alpha, beta, s, pl.algo)) {
     destroy_pl();
     return false;
   }
@@ -506,7 +613,7 @@ bool launch_cublaslt_nvfp4_gemm(const void* act_fp4, const void* act_sf, const v
                       s) == CUBLAS_STATUS_SUCCESS);
   if (ok) {
     std::lock_guard<std::mutex> lk(ctx.mu);
-    if (ctx.plans.size() >= 128) ctx.clear_plans();
+    if (ctx.plans.size() >= 512) ctx.clear_plans();
     ctx.plans.push_back(pl);
   } else {
     destroy_pl();
@@ -516,12 +623,14 @@ bool launch_cublaslt_nvfp4_gemm(const void* act_fp4, const void* act_sf, const v
 
 bool launch_cublaslt_fp8_gemm(const void* act_fp8, const void* w_fp8, const float* d_w_scale,
                               const float* d_a_scale, float alpha, void* out_bf16, std::uint32_t M,
-                              std::uint32_t N, std::uint32_t K, void* stream, std::uint8_t group) {
+                              std::uint32_t N, std::uint32_t K, void* stream,
+                              std::uint8_t group, float beta) {
   auto& ctx = lt_ctx();
   if (!ctx.ensure_init() || M == 0 || N == 0 || K == 0 || (N % 16u) != 0 || (K % 16u) != 0) {
     return false;
   }
-  const LtPlanKey pkey{static_cast<std::uint8_t>(2 * group + 1), M, N, K};
+  const std::uint8_t kind = static_cast<std::uint8_t>(4 * group + (beta != 0.0f ? 3 : 1));
+  const LtPlanKey pkey{kind, M, N, K};
   {
     std::lock_guard<std::mutex> lk(ctx.mu);
     for (auto& pl : ctx.plans) {
@@ -531,7 +640,6 @@ bool launch_cublaslt_fp8_gemm(const void* act_fp8, const void* w_fp8, const floa
           cublasLtMatmulDescSetAttribute(pl.desc, CUBLASLT_MATMUL_DESC_B_SCALE_POINTER,
                                          &d_a_scale, sizeof(d_a_scale)) != CUBLAS_STATUS_SUCCESS)
         return false;
-      const float beta = 0.0f;
       return cublasLtMatmul(ctx.handle, pl.desc, &alpha, w_fp8, pl.la, act_fp8, pl.lb, &beta,
                             out_bf16, pl.ld, out_bf16, pl.ld, &pl.algo, ctx.workspace,
                             kCublasLtWsBytes, static_cast<cudaStream_t>(stream)) == CUBLAS_STATUS_SUCCESS;
@@ -570,16 +678,15 @@ bool launch_cublaslt_fp8_gemm(const void* act_fp8, const void* w_fp8, const floa
   }
   auto s = static_cast<cudaStream_t>(stream);
   cublasLtMatmulAlgo_t algo{};
-  if (pick_best_lt_algo(ctx, LtAlgoKey{static_cast<std::uint8_t>(2 * group + 1), N, K}, desc, la, lb, ld, w_fp8, act_fp8, out_bf16, alpha,
-                        s, algo)) {
-    const float beta = 0.0f;
+  if (pick_best_lt_algo(ctx, LtAlgoKey{kind, N, K}, M, desc, la, lb, ld, w_fp8, act_fp8, out_bf16,
+                        alpha, beta, s, algo)) {
     ok = (cublasLtMatmul(ctx.handle, desc, &alpha, w_fp8, la, act_fp8, lb, &beta, out_bf16, ld,
                          out_bf16, ld, &algo, ctx.workspace, kCublasLtWsBytes,
                          s) == CUBLAS_STATUS_SUCCESS);
   }
   if (ok) {
     std::lock_guard<std::mutex> lk(ctx.mu);
-    if (ctx.plans.size() >= 128) ctx.clear_plans();
+    if (ctx.plans.size() >= 512) ctx.clear_plans();
     ctx.plans.push_back(LtPlan{pkey, desc, la, lb, ld, algo});
   } else {
     cleanup();
@@ -592,15 +699,16 @@ void cublaslt_prewarm_sparkscore(std::uint32_t hidden, std::uint32_t inter,
                                  std::uint32_t out_k, void* stream) {
   auto& ctx = lt_ctx();
   if (!ctx.ensure_init()) return;
-  const std::uint32_t M = 256u;
+  const std::uint32_t max_m = 4128u;
   const std::uint32_t max_n = std::max({2u * inter, qkvz_dim, attn_qkv_dim, hidden});
   const std::uint32_t max_k = std::max({inter, out_k, hidden});
-  const std::size_t act_b = align256(static_cast<std::size_t>(M) * max_k / 2u);
-  const std::size_t asf_b = align256(static_cast<std::size_t>(M) * (max_k / 16u + 4u));
+  const std::size_t act_b = align256(static_cast<std::size_t>(max_m) * max_k / 2u);
+  const std::size_t asf_b =
+      align256(static_cast<std::size_t>((max_m + 127u) & ~127u) * (max_k / 16u + 4u));
   const std::size_t w_b = align256(static_cast<std::size_t>(max_n) * max_k / 2u);
   const std::size_t wsf_b =
       align256(static_cast<std::size_t>((max_n + 127u) & ~127u) * (max_k / 16u + 4u));
-  const std::size_t out_b = align256(static_cast<std::size_t>(M) * max_n * 2u);
+  const std::size_t out_b = align256(static_cast<std::size_t>(max_m) * max_n * 2u);
   unsigned char* buf = nullptr;
   if (cudaMalloc(&buf, act_b + asf_b + w_b + wsf_b + out_b) != cudaSuccess) return;
   auto s = static_cast<cudaStream_t>(stream);
@@ -615,8 +723,28 @@ void cublaslt_prewarm_sparkscore(std::uint32_t hidden, std::uint32_t inter,
       {2u * inter, hidden}, {hidden, inter}, {attn_qkv_dim, hidden},
       {qkvz_dim, hidden},   {hidden, out_k},
   };
-  for (auto [n, k] : fp4_shapes) {
-    (void)launch_cublaslt_nvfp4_gemm(act, asf, w, wsf, 1.0f, out, M, n, k, stream);
+  // Prewarm group 5 (M=4128) FIRST so safe sk=1 id=70 algos are cached before smaller M buckets.
+  const std::pair<std::uint32_t, std::uint8_t> buckets[] = {
+      {4128u, 5u}, {1056u, 4u}, {512u, 3u}, {256u, 2u}, {96u, 1u},
+  };
+  for (auto [m, grp] : buckets) {
+    for (auto [n, k] : fp4_shapes) {
+      (void)launch_cublaslt_nvfp4_gemm(act, asf, w, wsf, 1.0f, out, m, n, k, stream, grp, 0.0f);
+      if (n == hidden) {
+        (void)launch_cublaslt_nvfp4_gemm(act, asf, w, wsf, 1.0f, out, m, n, k, stream, grp, 1.0f);
+      }
+    }
+  }
+  // Warm fused W4A4 gate+up+SiLU -> NVFP4 kernels (TMA WS17 & cp.async small-M) to eliminate
+  // cold first-request PTX/TMA driver init spikes.
+  if ((inter & 127u) == 0u && (hidden & 127u) == 0u) {
+    const std::size_t q_b288 = align256(static_cast<std::size_t>(288u) * (inter >> 1));
+    launch_w4a4_fused_gu_silu_nvfp4(act, asf, w, wsf, out,
+                                    static_cast<unsigned char*>(out) + q_b288, 288u, inter, hidden,
+                                    1.0f, 1.0f, 1.0f, stream);
+    launch_w4a4_fused_gu_silu_nvfp4(act, asf, w, wsf, out,
+                                    static_cast<unsigned char*>(out) + q_b288, 96u, inter, hidden,
+                                    1.0f, 1.0f, 1.0f, stream);
   }
   (void)cudaStreamSynchronize(s);
   cudaFree(buf);

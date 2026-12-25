@@ -5,10 +5,12 @@ Licensed under the Apache License, Version 2.0 (LICENSE).
 The Glitter core runtime and CMake SDK are built from Enntity/glitter at the
 commit pinned in install/glitter-source.json (Apache-2.0). SparkScore's
 out-of-tree Glitter Sparkle (sparkle/, Apache-2.0) provides native SM121 CUDA
-kernels (cuBLASLt NVFP4 All4 + W4A8 prefill, chunked GDN tensor-core prefill,
-BR=128 TMA paged attention, coalesced warp-row quantizers, UMA+NVMe FP8 pack
-storage, a native 27-layer Qwen3.5/3.8 ViT encoder, and a standalone C++20
-HTTP/1.1 server).
+13.5 kernels (cuBLASLt NVFP4 All4 + W4A8 prefill, warp-specialized 17-warp TMA
+fused gate+up+SiLU-to-NVFP4 GEMM, fused WY16 chunked GDN tensor-core prefill,
+FP8 E4M3 tensor-core paged FlashAttention, coalesced warp-row quantizers,
+UMA+NVMe FP8 pack storage, an FP8-accelerated 27-layer Qwen3.5/3.8 ViT encoder,
+CUDA Graph replay for both D3-Ultra 27B and Nemotron 8B, and a standalone C++20
+HTTP/1.1 server with adaptive request coalescing for both models).
 
 The request and response shape follows TypeSafe AI's published System One API
 (docs.typesafe.ai). SparkScore is not affiliated with TypeSafe AI. "Jev" is
