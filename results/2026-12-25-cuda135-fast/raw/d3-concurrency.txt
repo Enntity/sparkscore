@@ -1,0 +1,6 @@
+  K  wall_p50  wall_max engine_p50  batched  max|dp| vs solo
+  1     109.2     109.2      108.0        1           0.0000   (all 1 done in 110 ms)
+  2     165.7     220.0      108.9        1           0.0000   (all 2 done in 221 ms)
+  4     391.9     393.0      280.8        3           0.0000   (all 4 done in 396 ms)
+  8     792.9     794.8      681.8        7           0.0000   (all 8 done in 796 ms)
+ 16    1526.5    1529.1     1412.8       15           0.0000   (all 16 done in 1531 ms)

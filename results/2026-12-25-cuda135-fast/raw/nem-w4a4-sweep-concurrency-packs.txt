@@ -1,0 +1,15 @@
+--- Sweep ---
+toks= 167  median= 25.04ms  min= 24.34ms
+toks= 347  median= 27.01ms  min= 26.45ms
+toks= 587  median= 38.99ms  min= 37.94ms
+toks=1037  median= 63.13ms  min= 63.01ms
+toks=2007  median=125.26ms  min=124.43ms
+toks=3897  median=265.26ms  min=264.79ms
+--- Concurrency ---
+K= 1: wall=  28.6ms  tput=  35.0 req/s  per_req= 28.6ms  max|dp|=0.000000
+K= 2: wall=  50.9ms  tput=  39.3 req/s  per_req= 25.4ms  max|dp|=0.000000
+K= 4: wall=  56.9ms  tput=  70.2 req/s  per_req= 14.2ms  max|dp|=0.000000
+K= 8: wall=  85.9ms  tput=  93.1 req/s  per_req= 10.7ms  max|dp|=0.000000
+K=16: wall= 152.3ms  tput= 105.1 req/s  per_req=  9.5ms  max|dp|=0.000000
+--- Handbook Pack ---
+handbook tokens=12811  build=1676.5ms  hit_p50=36.6ms  min=36.1ms

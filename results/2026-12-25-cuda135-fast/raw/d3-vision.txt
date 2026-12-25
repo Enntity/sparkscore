@@ -1,0 +1,7 @@
+res  224x224  1q= 100.1ms  5q= 114.0ms
+res  512x384  1q= 119.4ms  5q= 137.0ms
+res 1024x576  1q= 194.0ms  5q= 219.1ms
+res 1280x720  1q= 272.8ms  5q= 315.6ms
+res 1600x900  1q= 423.8ms  5q= 468.1ms
+video 640x360 10q: 177.5ms -> 5.63 fps (56.3 dec/s)
+firehose ingest 125: 13.45s (9.3 photos/s) | UMA resort: 1.88s (66.6 photos/s)

@@ -1,0 +1,21 @@
+inbox 28 p50 130.02 p95 136.32 ms 
+guard 15 p50 146.14 p95 155.87 ms labeled 15/15
+typing 7 p50 130.72 p95 135.05 ms 
+claims-1q 10 p50 121.89 p95 128.79 ms 
+claims 10 p50 277.86 p95 292.63 ms 
+handbook 1 p50 3801.92 p95 3801.92 ms labeled 3/3
+named 31 p50 119.06 p95 124.32 ms labeled 36/36
+inbox 28 p50 132.59 p95 136.38 ms 
+guard 15 p50 146.02 p95 155.66 ms labeled 15/15
+typing 7 p50 132.38 p95 135.63 ms 
+claims-1q 10 p50 122.86 p95 130.17 ms 
+claims 10 p50 279.94 p95 293.58 ms 
+handbook 1 p50 3825.38 p95 3825.38 ms labeled 3/3
+named 31 p50 120.10 p95 125.93 ms labeled 36/36
+inbox 28 p50 132.55 p95 136.86 ms 
+guard 15 p50 145.58 p95 154.55 ms labeled 15/15
+typing 7 p50 131.99 p95 133.19 ms 
+claims-1q 10 p50 123.05 p95 130.07 ms 
+claims 10 p50 281.28 p95 293.81 ms 
+handbook 1 p50 3844.62 p95 3844.62 ms labeled 3/3
+named 31 p50 121.15 p95 125.50 ms labeled 36/36

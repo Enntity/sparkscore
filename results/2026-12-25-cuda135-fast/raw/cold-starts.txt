@@ -1,0 +1,7 @@
+=== [1/7] COLD START TIMINGS (3 reps each) ===
+d3-w4a4 rep1: 1718 ms
+nem-w4a4 rep1: 1042 ms
+d3-w4a4 rep2: 1775 ms
+nem-w4a4 rep2: 980 ms
+d3-w4a4 rep3: 1818 ms
+nem-w4a4 rep3: 1037 ms
