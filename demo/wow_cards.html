@@ -58,7 +58,7 @@
     -webkit-background-clip: text; background-clip: text; color: transparent;
   }
   h1.med { font-size: 86px; }
-  .sub { font: 500 38px var(--head); color: var(--ink); margin-top: 24px; line-height: 1.25; }
+  .sub { font: 500 35px var(--head); color: var(--ink); margin-top: 24px; line-height: 1.25; }
   .sub b { color: var(--cyan); font-weight: 700; }
   .sub em { font-style: normal; color: var(--green); font-weight: 700; }
   .desc { font: 400 26px var(--body); color: var(--dim); margin-top: 18px; max-width: 1200px; }
@@ -114,42 +114,42 @@ const LOGO = `<svg viewBox="0 0 40 40" aria-hidden="true"><defs><linearGradient 
 const M = document.getElementById("mount");
 if (CARD === "intro") {
   M.innerHTML = `<div class="stage"><div class="grid"></div><div class="inner">
-    <div class="brand">${LOGO}<span>Enntity · Glitter Engine</span></div>
+    <div class="brand">${LOGO}<span>Enntity · Glitter CUDA 13.5</span></div>
     <h1>SparkScore</h1>
-    <div class="sub">Typed, calibrated decisions in <b>~100 ms</b> on one DGX Spark</div>
-    <div class="desc">Nothing generated · One forward pass · Text, knowledge packs, autonomous agents, photos &amp; live video</div>
+    <div class="sub">Typed, calibrated decisions from <b>27 ms</b> on one DGX Spark</div>
+    <div class="desc">Two models, one SM121 engine · Nemotron 8B &amp; d3-ultra 27B + ViT · Text, packs, agents, photos &amp; live film</div>
     <div class="pills">
-      <div class="pill"><div class="v" style="color:var(--cyan)">107 ms</div><div class="l">JevBench p50 · 5.9× vs BF16</div></div>
-      <div class="pill"><div class="v" style="color:var(--green)">90.9%</div><div class="l">Accuracy · 0.027 ECE</div></div>
-      <div class="pill"><div class="v" style="color:var(--amber)">1.4 s</div><div class="l">27B + ViT Cold Start</div></div>
-      <div class="pill"><div class="v" style="color:var(--pink)">58+ / s</div><div class="l">Photo Library Re-sort</div></div>
+      <div class="pill"><div class="v" style="color:var(--cyan)">27.5 ms</div><div class="l">Nemotron 8B p50 · 91.8%</div></div>
+      <div class="pill"><div class="v" style="color:var(--green)">105+ / s</div><div class="l">8B Coalesced · 9.5 ms/req</div></div>
+      <div class="pill"><div class="v" style="color:var(--amber)">92.5 ms</div><div class="l">d3-ultra 27B p50 · 1.8 s Boot</div></div>
+      <div class="pill"><div class="v" style="color:var(--pink)">70+ / s</div><div class="l">27B Photo Library Re-sort</div></div>
     </div>
-  </div><div class="foot">Every clip that follows is recorded live on one NVIDIA DGX Spark · Nothing sped up</div></div>`;
+  </div><div class="foot">Every clip that follows is recorded live on one NVIDIA DGX Spark · Both models · Nothing sped up</div></div>`;
 } else if (CARD === "act-worlds") {
   M.innerHTML = `<div class="stage"><div class="grid"></div><div class="inner">
-    <div class="kicker">Autonomous Worlds &amp; Live Feeds</div>
+    <div class="kicker">Autonomous Worlds &amp; Live Feeds · 8B + 27B</div>
     <h1 class="med">Hundreds of agents &amp; posts, live</h1>
-    <div class="sub"><b>20 ms</b> per Hacker News judgement · <b>44 ms</b> per villager decision</div>
-    <div class="desc">3D Village (300 agents) · 10.5K-token Charter knowledge pack · Live 24-hour Hacker News</div>
+    <div class="sub"><b>8 ms</b> per HN judgement · <b>15 ms</b>/villager (8B) · <b>39 ms</b> with 10.5K charter (27B)</div>
+    <div class="desc">3D Village (300 agents) on Nemotron 8B &amp; d3-ultra 27B · Live 24-hour Hacker News at 93+ judgements/sec</div>
   </div></div>`;
 } else if (CARD === "act-vision") {
   M.innerHTML = `<div class="stage"><div class="grid"></div><div class="inner">
-    <div class="kicker">Native ViT Vision &amp; FP8 Pack Store</div>
+    <div class="kicker">d3-ultra 27B · Native ViT Vision &amp; FP8 Pack Store</div>
     <h1 class="med">Photos &amp; film, scored in real time</h1>
-    <div class="sub"><em>58+ photos/sec</em> from UMA memory · <b>52.4/s</b> cold NVMe · <b>4.6 fps</b> 10-question video</div>
+    <div class="sub"><em>70+ photos/sec</em> UMA re-sort · <b>5.6 fps</b> (56 dec/s) live film · <b>1.65×</b> faster HD ViT</div>
     <div class="desc">Real COCO val2017 library firehose · Tears of Steel read live with 10 typed questions per frame</div>
   </div></div>`;
 } else if (CARD === "outro") {
   M.innerHTML = `<div class="stage"><div class="grid"></div><div class="inner">
-    <div class="brand">${LOGO}<span>SparkScore · Glitter Release</span></div>
-    <h1 class="med">System One, local — at full speed</h1>
+    <div class="brand">${LOGO}<span>SparkScore · Glitter CUDA 13.5</span></div>
+    <h1 class="med">Both models, local — at full speed</h1>
     <div class="scoregrid">
-      <div class="sc"><div class="k">JevBench v1.6.1 Public</div><div class="v" style="color:var(--cyan)">107 ms <span style="font-size:28px;color:var(--green)">90.9%</span></div><div class="s">5.9× faster than BF16 · W4A8: 91.3% @ 145 ms</div></div>
-      <div class="sc"><div class="k">Native C++20/CUDA Boot</div><div class="v" style="color:var(--amber)">1.4 sec</div><div class="s">16.02 GiB 27B + ViT .glit · vs ~60 s Atlas</div></div>
-      <div class="sc"><div class="k">12K Knowledge Packs</div><div class="v" style="color:var(--pink)">151 ms</div><div class="s">26.6× vs in-request (4.02 s) · 35/35 house rules</div></div>
-      <div class="sc"><div class="k">Photo Firehose Re-sort</div><div class="v" style="color:var(--green)">58.9 / sec</div><div class="s">125 photos in 2.1 s · 52.4/s cold NVMe read-ahead</div></div>
-      <div class="sc"><div class="k">Live Film (10q / frame)</div><div class="v" style="color:var(--violet)">4.6 fps</div><div class="s">46 decisions/sec · 218 ms answer lag</div></div>
-      <div class="sc"><div class="k">Bit-Exact Determinism</div><div class="v" style="color:var(--ink)">0.000000</div><div class="s">max |Δp| merged vs solo &amp; RAM vs NVMe</div></div>
+      <div class="sc"><div class="k">Nemotron 8B · JevBench</div><div class="v" style="color:var(--cyan)">27.5 ms <span style="font-size:28px;color:var(--green)">91.8%</span></div><div class="s">1.0 s C++ boot · 105 req/s @ K=16 (9.5 ms/req)</div></div>
+      <div class="sc"><div class="k">d3-ultra 27B · JevBench</div><div class="v" style="color:var(--amber)">92.5 ms <span style="font-size:28px;color:var(--green)">89.6%</span></div><div class="s">580 ms p95 (1.35×) · 1.8 s 27B+ViT cold start</div></div>
+      <div class="sc"><div class="k">12K Knowledge Packs</div><div class="v" style="color:var(--pink)">36–45 ms</div><div class="s">Nemotron 8B (35–46×) · d3-ultra 27B: 89 ms (44×)</div></div>
+      <div class="sc"><div class="k">12-Question Claims (1 Pass)</div><div class="v" style="color:var(--green)">80 ms</div><div class="s">6.7 ms/decision on 8B · 280 ms on 27B</div></div>
+      <div class="sc"><div class="k">27B Vision · Photos &amp; Film</div><div class="v" style="color:var(--violet)">70+ / s <span style="font-size:28px;color:var(--cyan)">5.6 fps</span></div><div class="s">250-photo UMA re-sort · 56 dec/s live video</div></div>
+      <div class="sc"><div class="k">Bit-Exact Determinism</div><div class="v" style="color:var(--ink)">0.000000</div><div class="s">max |Δp| merged vs solo across K=1..16 (8B &amp; 27B)</div></div>
     </div>
     <div class="url">github.com/Enntity/sparkscore</div>
   </div></div>`;
@@ -158,13 +158,13 @@ if (CARD === "intro") {
   document.body.classList.add("transparent");
   M.innerHTML = `<div class="quad-ov">
     <div class="qline-h"></div><div class="qline-v"></div>
-    <div class="qtag" style="left:20px;top:16px"><b>01</b> · Live Hacker News · 23 ms/Judgement</div>
-    <div class="qtag" style="right:20px;top:16px"><b>02</b> · 3D Village · 10.5K Charter Pack</div>
-    <div class="qtag" style="left:20px;bottom:16px"><b>03</b> · Photo Firehose · 58+ Photos/sec</div>
-    <div class="qtag" style="right:20px;bottom:16px"><b>04</b> · Live Film · 10q/Frame @ 4.6 fps</div>
+    <div class="qtag" style="left:20px;top:16px"><b>01</b> · Live Hacker News · 8B · 8 ms/Judgement</div>
+    <div class="qtag" style="right:20px;top:16px"><b>02</b> · 3D Village + 10.5K Charter · 27B · 39 ms</div>
+    <div class="qtag" style="left:20px;bottom:16px"><b>03</b> · Photo Firehose · 27B · 70+ Photos/sec</div>
+    <div class="qtag" style="right:20px;bottom:16px"><b>04</b> · Live Film · 27B · 10q/Frame @ 5.3+ fps</div>
     <div class="qcenter">
-      <div class="t">SparkScore · <span>Glitter Engine</span></div>
-      <div class="s">Every Modality Live · One NVIDIA DGX Spark</div>
+      <div class="t">SparkScore · <span>Glitter CUDA 13.5</span></div>
+      <div class="s">Nemotron 8B &amp; d3-ultra 27B · One NVIDIA DGX Spark</div>
     </div>
   </div>`;
 }

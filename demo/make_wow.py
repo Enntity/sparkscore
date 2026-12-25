@@ -365,17 +365,17 @@ def main():
 
         # 3. Autonomous 3D Village & Live Feeds (38.8 - 65.4 s)
         add_card("act-worlds", 2.2, is_act=True)
-        # 3D Village: "Fire at the mill! Bring buckets!" at 44 ms/decision (41.0 - 49.8 s)
-        add_cut("take-village.mp4", min(76.5, max(0.0, d_vil - 12.0)), 8.8)
-        # 3D Village + 10.5K Charter of Emberfall live rule edit (49.8 - 58.6 s)
-        add_cut("take-village-charter.mp4", min(122.0, max(0.0, d_vilc - 15.0)), 8.8)
-        # Live 24-hour Hacker News at ~23 ms/judgement (58.6 - 65.4 s)
-        add_cut("take-hn.mp4", min(14.0, d_hn * 0.25), 6.8)
+        # 3D Village on Nemotron 8B: 15 ms/decision, 63 dec/s live (41.0 - 49.8 s)
+        add_cut("take-village.mp4", max(0.0, d_vil - 13.0), 8.8)
+        # 3D Village + 10.5K Charter of Emberfall on d3-ultra 27B: 39 ms/decision (49.8 - 58.6 s)
+        add_cut("take-village-charter.mp4", max(0.0, d_vilc - 16.0), 8.8)
+        # Live 24-hour Hacker News on Nemotron 8B: 93+ judgements/sec, 8-9 ms/judgement (58.6 - 65.4 s)
+        add_cut("take-hn.mp4", 2.5, 6.8)
 
-        # 4. Native ViT Vision: Photo Firehose & Live Film (65.4 - 82.6 s; soaring climax drop hits right on 75.0 s!)
+        # 4. Native ViT Vision: Photo Firehose & Live Film on d3-ultra 27B (65.4 - 82.6 s; soaring climax drop hits right on 75.0 s!)
         add_card("act-vision", 2.2, is_act=True)
         add_cut("take-firehose.mp4", max(20.0, d_fire * 0.42), 7.4)
-        add_cut("take-watch.mp4", max(18.0, d_watch * 0.62), 7.6, is_drop=True)
+        add_cut("take-watch.mp4", max(18.0, d_watch * 0.68), 7.6, is_drop=True)
 
         # 5. Quad-screen climax (82.6 - 92.6 s)
         quad_dur = 10.0
@@ -383,10 +383,10 @@ def main():
         quad_mp4 = tmp / f"seg-{len(segs):02d}-quad.mp4"
         make_quad_finale(
             [
-                (OUT / "take-hn.mp4", min(20.0, d_hn * 0.28)),
-                (OUT / "take-village-charter.mp4", min(139.0, max(0.0, d_vilc - 14.0))),
-                (OUT / "take-firehose.mp4", max(10.0, d_fire * 0.78)),
-                (OUT / "take-watch.mp4", max(10.0, d_watch * 0.72)),
+                (OUT / "take-hn.mp4", 2.0),
+                (OUT / "take-village-charter.mp4", max(0.0, d_vilc - 15.0)),
+                (OUT / "take-firehose.mp4", max(10.0, d_fire - 12.5)),
+                (OUT / "take-watch.mp4", max(10.0, d_watch * 0.78)),
             ],
             tmp / "card-quad.png",
             quad_dur,
@@ -438,7 +438,7 @@ def main():
         print(f"WOW share : {share} ({probe(share):.1f}s, {share.stat().st_size / 1e6:.1f} MB)")
 
         if not args.skip_gifs:
-            make_gif(OUT / "inbox.mp4", 1.0, 5.5, 10, ASSETS / "demo-inbox.gif", width=880, colors=128)
+            make_gif(OUT / "inbox.mp4", 1.0, 5.2, 8, ASSETS / "demo-inbox.gif", width=840, colors=96)
             make_gif(OUT / "claims.mp4", max(1.0, d_claims - 12.0), 4.8, 9, ASSETS / "demo-claims.gif", width=880, colors=128)
             make_gif(OUT / "take-firehose.mp4", max(20.0, d_fire * 0.44), 8.5, 8, ASSETS / "demo-firehose.gif", width=880, colors=128)
             make_gif(OUT / "take-watch.mp4", max(18.0, d_watch * 0.65), 6.5, 7, ASSETS / "demo-watch.gif", width=880, colors=128)

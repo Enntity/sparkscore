@@ -881,6 +881,15 @@ async function lawDirector() {
   await wait(5200); window.__demoDone = true;
 }
 window.__calls = [];
+fetch("/v1/models").then((r) => r.json()).then((info) => {
+  const m = info.models && info.models[0];
+  if (m && m.name === "sparkscore-nemotron") {
+    const p = (m.description || "").includes("W4A4") ? "W4A4" : "FP8/NVFP4";
+    document.querySelector("#brand small").textContent = `Nemotron 8B · ${p} · one DGX Spark`;
+  } else if (m) {
+    document.querySelector("#brand small").textContent = "d3-ultra 27B · NVFP4 · one DGX Spark";
+  }
+}).catch(() => {});
 function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
 addEventListener("resize", resize); resize();
 let last = performance.now();

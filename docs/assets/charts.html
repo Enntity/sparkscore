@@ -1,9 +1,9 @@
 <!doctype html>
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-<!-- SparkScore Glitter release charts. Rendered by render_charts.py:
-     ?chart=benchmark (1800 x 820) or ?chart=demos (1800 x 920).
-     Every figure comes from results/2026-12-01-glitter-engine/RESULT.md and
-     live spark03 demo measurements against the historical Atlas baselines. -->
+<!-- SparkScore Glitter CUDA 13.5 release charts. Rendered by render_charts.py:
+     ?chart=benchmark (1800 x 840) or ?chart=demos (1800 x 920).
+     Every figure comes from results/2026-12-25-cuda135-fast/RESULT.md and
+     results/2026-12-01-glitter-engine/RESULT.md on one NVIDIA DGX Spark. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -114,54 +114,54 @@ function renderBenchmark() {
   document.body.innerHTML = `
     <div class="hdr">
       <div class="hdr-l">
-        <div class="kicker">SparkScore · Glitter Engine Release · One NVIDIA DGX Spark (GB10 / SM121)</div>
-        <h1>d3-ultra 27B: 5.9× faster than BF16, 42× faster cold start</h1>
-        <p>JevBench v1.6.1 public (231 items), single-pass row scaling, and 12K-token knowledge packs</p>
+        <div class="kicker">SparkScore · Glitter CUDA 13.5 Release · One NVIDIA DGX Spark (GB10 / SM121)</div>
+        <h1>Nemotron 8B at 27.5 ms (91.8%), D3-Ultra 27B at 92.5 ms (6.8× vs BF16)</h1>
+        <p>JevBench v1.6.1 public (231 items, 3 reps each), single-pass row scaling, and 12K-token knowledge packs</p>
       </div>
       <div class="legend">
-        <span class="leg"><i style="background:linear-gradient(90deg,#27c8ff,#3dffa8)"></i>Glitter W4A4</span>
-        <span class="leg"><i style="background:linear-gradient(90deg,#8b68ff,#d46bff)"></i>Glitter W4A8</span>
-        <span class="leg"><i style="background:#6f7db3"></i>Atlas W4A4</span>
+        <span class="leg"><i style="background:linear-gradient(90deg,#27c8ff,#3dffa8)"></i>CUDA 13.5 RC</span>
+        <span class="leg"><i style="background:linear-gradient(90deg,#8b68ff,#d46bff)"></i>Nemotron 8B</span>
+        <span class="leg"><i style="background:#6f7db3"></i>Glitter 13.0</span>
         <span class="leg"><i style="background:#3d4772"></i>d3 BF16</span>
       </div>
     </div>
 
     <div class="kpis">
-      <div class="kpi"><div class="kl">JevBench p50 Latency</div><div class="kv" style="color:var(--cyan)">107 ms</div><div class="ks">vs 146 ms Atlas · 633 ms BF16</div></div>
-      <div class="kpi"><div class="kl">Accuracy &amp; Calibration</div><div class="kv" style="color:var(--green)">90.9% <span style="font-size:16px;color:var(--dim)">/ 0.027 ECE</span></div><div class="ks">W4A8: 91.3% (211/231) · 0.113 Brier</div></div>
-      <div class="kpi"><div class="kl">Cold Start (27B + ViT)</div><div class="kv" style="color:var(--amber)">1.4 s</div><div class="ks">vs ~60 s Atlas · 16.02 GiB .glit</div></div>
-      <div class="kpi"><div class="kl">12K Handbook Pack</div><div class="kv" style="color:var(--pink)">151 ms</div><div class="ks">vs 4.02 s in-request (26.6×) · 35/35 rules</div></div>
+      <div class="kpi"><div class="kl">Nemotron 8B · JevBench p50</div><div class="kv" style="color:var(--violet)">27.5 ms <span style="font-size:16px;color:var(--green)">91.8%</span></div><div class="ks">1.04 s C++ boot · 105 req/s @ K=16</div></div>
+      <div class="kpi"><div class="kl">D3-Ultra 27B · JevBench p50</div><div class="kv" style="color:var(--cyan)">92.5 ms <span style="font-size:16px;color:var(--dim)">/ 580 ms p95</span></div><div class="ks">6.8× vs BF16 · 1.35× p95 vs 13.0</div></div>
+      <div class="kpi"><div class="kl">12K Handbook Pack Hit</div><div class="kv" style="color:var(--pink)">36.6 ms <span style="font-size:16px;color:var(--dim)">8B · 89 ms 27B</span></div><div class="ks">45.8× (8B) / 44× (27B) vs in-request</div></div>
+      <div class="kpi"><div class="kl">27B Vision · Photos &amp; Film</div><div class="kv" style="color:var(--green)">66.6 / s <span style="font-size:16px;color:var(--amber)">5.63 fps</span></div><div class="ks">1.65× HD ViT · 56.3 dec/s live video</div></div>
     </div>
 
     <div class="grid2">
       <div class="card">
         <div class="card-head">
           <h2>JevBench v1.6.1 Endpoint Latency (p50)</h2>
-          <span>lower is faster · 231 public items</span>
+          <span>lower is faster · 231 public items · 3 reps</span>
         </div>
         <div class="bars">
-          ${barRow("Glitter W4A4 All4", "default · 90.9% acc · 0.027 ECE", 107, 633, "glitter", "107 ms", "5.9× vs BF16")}
-          ${barRow("Glitter W4A8", "--precision w4a8 · 91.3% acc · 0.113 Brier", 145, 633, "w4a8", "145 ms", "4.4× vs BF16")}
-          ${barRow("Atlas W4A4 (prev)", "90.9% acc · 0.029 ECE · Python proxy", 146, 633, "atlas", "146 ms", "4.3× vs BF16")}
-          ${barRow("d3-ultra BF16", "vllm-sr reference runtime · 91.3% acc", 633, 633, "bf16", "633 ms", "1.0× baseline")}
+          ${barRow("Nemotron 8B W4A4 (RC)", "native C++ · 91.8% (212/231) · 0.040 ECE", 27.5, 633, "w4a8", "27.5 ms", "23× vs D3 BF16")}
+          ${barRow("D3-Ultra 27B W4A4 (RC)", "CUDA 13.5 · 89.6% (207/231) · 0.031 ECE", 92.5, 633, "glitter", "92.5 ms", "6.8× vs BF16")}
+          ${barRow("D3-Ultra 27B (13.0 prev)", "2026-12-01 Glitter · 90.9% · 781 ms p95", 108.1, 633, "atlas", "108.1 ms", "5.9× vs BF16")}
+          ${barRow("D3-Ultra 27B BF16", "vllm-sr reference runtime · 91.3% acc", 633, 633, "bf16", "633 ms", "1.0× baseline")}
         </div>
         <div style="border-top:1px solid var(--line);padding-top:12px;display:flex;flex-direction:column;gap:5px;font:500 13px var(--mono);color:var(--dim)">
-          <div>JevBench p95: <b style="color:var(--cyan)">0.80 s</b> Glitter W4A4 · <b style="color:var(--violet)">1.24 s</b> W4A8 · 1.05 s Atlas · 3.07 s BF16</div>
-          <div>49-q BF16 oracle KL: <b style="color:var(--green)">0.0117</b> Glitter W4A4 · <b style="color:var(--violet)">0.0068</b> W4A8 · 0.0148 Atlas W4A4</div>
+          <div>JevBench p95: <b style="color:var(--violet)">205 ms</b> Nemotron 8B · <b style="color:var(--cyan)">580 ms</b> D3 27B RC (vs 781 ms 13.0) · 3.07 s BF16</div>
+          <div>Concurrency K=16: <b style="color:var(--violet)">105.1 req/s (9.5 ms/req)</b> on 8B · bit-exact <b style="color:var(--green)">max |Δp| = 0.000000</b> on both models</div>
         </div>
       </div>
 
       <div class="card">
         <div class="card-head">
-          <h2>Engine Score-Pass Latency vs Rows</h2>
-          <span>single forward pass · 96 to 4,128 rows</span>
+          <h2>D3-Ultra 27B Score-Pass Scaling</h2>
+          <span>96 to 4,128 rows · CUDA 13.0 vs 13.5 RC</span>
         </div>
         <div class="svgwrap"><svg id="lineSvg" viewBox="0 0 800 390"></svg></div>
       </div>
     </div>
 
     <div class="foot">
-      <span>Source: results/2026-12-01-glitter-engine/RESULT.md · bit-exact merged-vs-solo invariance (max |Δp| = 0.000000)</span>
+      <span>Source: results/2026-12-25-cuda135-fast/RESULT.md · 3-rep clean idle-GPU measurements · bit-exact batching</span>
       <span>github.com/Enntity/sparkscore</span>
     </div>
   `;
@@ -188,69 +188,63 @@ function drawScalingSvg() {
     return e;
   };
   const pts = [
-    { label: "96", atlas: 101, glitter: 78.6 },
-    { label: "288\n(JevBench p50)", atlas: 139, glitter: 104.1 },
-    { label: "1,056", atlas: 372, glitter: 310.5 },
-    { label: "2,112\n(N=2)", atlas: 788, glitter: 583.5 },
-    { label: "4,128", atlas: 1579, glitter: 1145.0 },
+    { label: "96", prev: 78.9, rc: 74.6 },
+    { label: "288\n(JevBench p50)", prev: 105.3, rc: 89.1 },
+    { label: "1,056", prev: 295.3, rc: 218.0 },
+    { label: "2,112", prev: 588.8, rc: 419.1 },
+    { label: "4,128", prev: 1195.5, rc: 842.4 },
   ];
   const padL = 86, padR = 54, padT = 30, padB = 68, W = 800, H = 390;
   const cw = W - padL - padR, ch = H - padT - padB;
-  const maxY = 1750;
+  const maxY = 1350;
   const gx = (i) => padL + (i / (pts.length - 1)) * cw;
   const gy = (v) => padT + ch - (v / maxY) * ch;
 
-  // Grid lines
-  for (const yv of [0, 400, 800, 1200, 1600]) {
+  for (const yv of [0, 300, 600, 900, 1200]) {
     const y = gy(yv);
     el("line", { x1: padL, y1: y, x2: W - padR, y2: y, stroke: "rgba(132,156,255,0.14)", "stroke-width": 1 });
     const t = el("text", { x: padL - 14, y: y + 5, "text-anchor": "end", fill: "#95a2cf", "font-family": "JetBrains Mono", "font-size": 13 });
     t.textContent = yv === 0 ? "0" : `${yv} ms`;
   }
 
-  // Shaded area between Atlas and Glitter (saved time)
   const poly = [
-    ...pts.map((p, i) => `${gx(i)},${gy(p.atlas)}`),
-    ...pts.slice().reverse().map((p, i) => `${gx(pts.length - 1 - i)},${gy(p.glitter)}`),
+    ...pts.map((p, i) => `${gx(i)},${gy(p.prev)}`),
+    ...pts.slice().reverse().map((p, i) => `${gx(pts.length - 1 - i)},${gy(p.rc)}`),
   ].join(" ");
   el("polygon", { points: poly, fill: "rgba(62, 232, 255, 0.10)" });
 
-  // Atlas line
   el("polyline", {
-    points: pts.map((p, i) => `${gx(i)},${gy(p.atlas)}`).join(" "),
+    points: pts.map((p, i) => `${gx(i)},${gy(p.prev)}`).join(" "),
     fill: "none", stroke: "#7a88bf", "stroke-width": 3, "stroke-dasharray": "7 5",
   });
-  // Glitter line
   const defs = el("defs", {});
   const grad = el("linearGradient", { id: "gline", x1: "0%", y1: "0%", x2: "100%", y2: "0%" }, defs);
   el("stop", { offset: "0%", "stop-color": "#3ee8ff" }, grad);
   el("stop", { offset: "100%", "stop-color": "#3dffa8" }, grad);
   el("polyline", {
-    points: pts.map((p, i) => `${gx(i)},${gy(p.glitter)}`).join(" "),
+    points: pts.map((p, i) => `${gx(i)},${gy(p.rc)}`).join(" "),
     fill: "none", stroke: "url(#gline)", "stroke-width": 4,
   });
 
-  // Points & labels
   pts.forEach((p, i) => {
-    const x = gx(i), ya = gy(p.atlas), yg = gy(p.glitter);
+    const x = gx(i), ya = gy(p.prev), yg = gy(p.rc);
     el("circle", { cx: x, cy: ya, r: 5.5, fill: "#7a88bf", stroke: "#070a18", "stroke-width": 2 });
     el("circle", { cx: x, cy: yg, r: 6.5, fill: "#3dffa8", stroke: "#070a18", "stroke-width": 2 });
 
     const la = el("text", { x: i === 0 ? x + 4 : i === 4 ? x - 6 : x, y: ya - 14, "text-anchor": i === 0 ? "start" : i === 4 ? "end" : "middle", fill: "#9aa8db", "font-family": "JetBrains Mono", "font-size": 12.5, "font-weight": 600 });
-    la.textContent = `${Math.round(p.atlas)} ms`;
+    la.textContent = `${Math.round(p.prev)} ms`;
 
-    const lg = el("text", { x: i === 0 ? x + 8 : i === 4 ? x + 6 : x + 2, y: i === 0 ? yg + 22 : i === 4 ? yg + 32 : yg + 24, "text-anchor": i === 0 ? "start" : i === 4 ? "end" : "middle", fill: "#3dffa8", "font-family": "JetBrains Mono", "font-size": 13.5, "font-weight": 700 });
-    lg.textContent = `${Math.round(p.glitter)} ms`;
+    const lg = el("text", { x: i === 0 ? x + 8 : i === 4 ? x + 6 : x + 2, y: i === 0 ? yg + 22 : i === 4 ? yg + 30 : yg + 24, "text-anchor": i === 0 ? "start" : i === 4 ? "end" : "middle", fill: "#3dffa8", "font-family": "JetBrains Mono", "font-size": 13.5, "font-weight": 700 });
+    lg.textContent = `${Math.round(p.rc)} ms`;
 
-    // Speedup callout pills placed cleanly off lines
-    if (i === 1) {
-      const sp = (p.atlas / p.glitter).toFixed(2) + "×";
-      const bx = x, by = ya - 40;
-      el("rect", { x: bx - 30, y: by - 12, width: 60, height: 22, rx: 11, fill: "rgba(62,232,255,0.16)", stroke: "#3ee8ff", "stroke-width": 1 });
+    if (i === 2) {
+      const sp = (p.prev / p.rc).toFixed(2) + "×";
+      const bx = x, by = ya - 38;
+      el("rect", { x: bx - 30, y: by - 11, width: 60, height: 22, rx: 11, fill: "rgba(62,232,255,0.16)", stroke: "#3ee8ff", "stroke-width": 1 });
       const st = el("text", { x: bx, y: by + 4, "text-anchor": "middle", fill: "#3ee8ff", "font-family": "JetBrains Mono", "font-size": 12, "font-weight": 700 });
       st.textContent = sp;
     } else if (i === 4) {
-      const sp = (p.atlas / p.glitter).toFixed(2) + "×";
+      const sp = (p.prev / p.rc).toFixed(2) + "×";
       const bx = x - 14, by = (ya + yg) / 2;
       el("rect", { x: bx - 30, y: by - 11, width: 60, height: 22, rx: 11, fill: "rgba(62,232,255,0.16)", stroke: "#3ee8ff", "stroke-width": 1 });
       const st = el("text", { x: bx, y: by + 4, "text-anchor": "middle", fill: "#3ee8ff", "font-family": "JetBrains Mono", "font-size": 12, "font-weight": 700 });
@@ -273,74 +267,75 @@ function renderDemos() {
   document.body.style.setProperty("--h", "920px");
 
   const latencyDemos = [
-    { name: "Inbox Firehose", sub: "4q/ticket · ~602 tok", atlas: 243.1, glitter: 158.3, unit: "ms" },
-    { name: "Agent Guardrail", sub: "4q/tool-call · ~673 tok", atlas: 262.2, glitter: 175.2, unit: "ms" },
-    { name: "Live as You Type", sub: "5q/draft update · ~550 tok", atlas: 230.4, glitter: 153.1, unit: "ms" },
-    { name: "Claims (12q, 1 pass)", sub: "12 typed decisions · ~1,291 tok", atlas: 522.4, glitter: 381.4, unit: "ms" },
-    { name: "12K Handbook Pack", sub: "3q on held pack · 35/35 rules", atlas: 174.4, glitter: 149.8, unit: "ms" },
-    { name: "HN Reader (16 posts)", sub: "per judgement · plain / profile", atlas: 34.0, glitter: 20.3, unit: "ms/q" },
-    { name: "3D Village (16 agents)", sub: "per decision · plain", atlas: 65.5, glitter: 43.6, unit: "ms/q" },
-    { name: "3D Village + Charter", sub: "per decision · 10.5K pack", atlas: 78.5, glitter: 56.7, unit: "ms/q" },
+    { name: "Inbox Triage (4q)", sub: "28 tickets · D3 27B vs Nemotron 8B", base: 132.6, fast: 39.4, unit: "ms" },
+    { name: "Agent Guardrail (4q)", sub: "15/15 labeled on both models", base: 146.0, fast: 41.5, unit: "ms" },
+    { name: "Live as You Type (5q)", sub: "7 edit snapshots · single pass", base: 132.0, fast: 38.1, unit: "ms" },
+    { name: "Claims (12q, 1 pass)", sub: "12 decisions · 7.1 ms/q on 8B", base: 279.9, fast: 85.1, unit: "ms" },
+    { name: "12K Handbook Pack", sub: "36/36 override rules on both", base: 120.1, fast: 48.1, unit: "ms" },
+    { name: "12K In-Request Read", sub: "3/3 labeled · no cached pack", base: 3825, fast: 1627, unit: "ms" },
+    { name: "HN Live Feed (4q/post)", sub: "288 real posts · 20.3 vs 8 ms/q", base: 20.3, fast: 8.0, unit: "ms/q" },
+    { name: "3D Village (300 agents)", sub: "live · 43.6 ms (13.0) vs 15 ms (8B)", base: 43.6, fast: 15.0, unit: "ms/q" },
   ];
 
   const visionDemos = [
-    { name: "Camera (1 in flight)", sub: "640×360 · 4q · 154 ms lag", atlas: 3.2, glitter: 6.44, unit: "fps", max: 7.5 },
-    { name: "Camera (2 in flight)", sub: "640×360 · 4q · remember=false", atlas: 4.3, glitter: 6.55, unit: "fps", max: 7.5 },
-    { name: "Watch Video (Tears of Steel)", sub: "640×267 · 10q/frame · 218 ms lag", atlas: 3.35, glitter: 4.62, unit: "fps", max: 7.5 },
-    { name: "Photos Fresh Encode", sub: "120 COCO (~640×480) · 16 inflight", atlas: 5.8, glitter: 7.72, unit: "img/s", max: 9.0 },
-    { name: "Firehose RAM Re-sort", sub: "125–250 COCO held in UMA RAM", atlas: 35.0, glitter: 58.9, unit: "img/s", max: 64.0 },
-    { name: "Firehose Cold NVMe Re-sort", sub: "125 COCO spilled to NVMe (read-ahead)", atlas: 32.8, glitter: 52.4, unit: "img/s", max: 64.0 },
+    { name: "HD Image 1024×576 (1q)", sub: "fresh ViT + D3 encode · 281 → 194 ms", base: 3.56, fast: 5.15, unit: "img/s", max: 6.0 },
+    { name: "HD Image 1280×720 (1q)", sub: "fresh ViT + D3 encode · 428 → 273 ms", base: 2.34, fast: 3.67, unit: "img/s", max: 6.0 },
+    { name: "HD Image 1600×900 (1q)", sub: "fresh ViT + D3 encode · 700 → 424 ms", base: 1.43, fast: 2.36, unit: "img/s", max: 6.0 },
+    { name: "Watch Film (10q/frame)", sub: "640×360 · 218 → 178 ms · 56.3 dec/s", base: 4.60, fast: 5.63, unit: "fps", max: 6.5 },
+    { name: "125-Photo Ingest (K=16)", sub: "real COCO val2017 · 16.5 → 13.5 s", base: 7.58, fast: 9.29, unit: "img/s", max: 11.0 },
+    { name: "Photo UMA RAM Re-sort", sub: "125 COCO held in UMA · 2.12 → 1.88 s", base: 58.9, fast: 66.6, unit: "img/s", max: 75.0 },
   ];
 
   const latHtml = latencyDemos.map((d) => {
-    const scale = Math.max(d.atlas, d.glitter) * 1.08;
-    const sp = (d.atlas / d.glitter).toFixed(2) + "×";
+    const scale = Math.max(d.base, d.fast) * 1.08;
+    const sp = (d.base / d.fast).toFixed(2) + "×";
     return `
       <div class="drow">
         <div class="blab">${d.name}<small>${d.sub}</small></div>
         <div class="pair">
           <div class="barline">
-            <div class="track"><div class="fill atlas" style="width:${(d.atlas / scale * 100).toFixed(1)}%"></div></div>
-            <span class="num" style="color:var(--dim)">${d.atlas >= 100 ? Math.round(d.atlas) : d.atlas.toFixed(1)} ${d.unit}</span>
+            <div class="track"><div class="fill atlas" style="width:${(d.base / scale * 100).toFixed(1)}%"></div></div>
+            <span class="num" style="color:var(--dim)">${d.base >= 100 ? Math.round(d.base) : d.base.toFixed(1)} ${d.unit}</span>
           </div>
           <div class="barline">
-            <div class="track"><div class="fill glitter" style="width:${(d.glitter / scale * 100).toFixed(1)}%"></div></div>
-            <span class="num" style="color:var(--cyan)">${d.glitter >= 100 ? Math.round(d.glitter) : d.glitter.toFixed(1)} ${d.unit}</span>
-          </div>
-        </div>
-        <div class="pill">${sp}</div>
-      </div>`;
-  }).join("");
-
-  const visHtml = visionDemos.map((d) => {
-    const sp = (d.glitter / d.atlas).toFixed(2) + "×";
-    return `
-      <div class="drow">
-        <div class="blab">${d.name}<small>${d.sub}</small></div>
-        <div class="pair">
-          <div class="barline">
-            <div class="track"><div class="fill atlas" style="width:${(d.atlas / d.max * 100).toFixed(1)}%"></div></div>
-            <span class="num" style="color:var(--dim)">${d.atlas.toFixed(1)} ${d.unit}</span>
-          </div>
-          <div class="barline">
-            <div class="track"><div class="fill glitter" style="width:${(d.glitter / d.max * 100).toFixed(1)}%"></div></div>
-            <span class="num" style="color:var(--green)">${d.glitter.toFixed(1)} ${d.unit}</span>
+            <div class="track"><div class="fill w4a8" style="width:${(d.fast / scale * 100).toFixed(1)}%"></div></div>
+            <span class="num" style="color:var(--violet)">${d.fast >= 100 ? Math.round(d.fast) : d.fast.toFixed(1)} ${d.unit}</span>
           </div>
         </div>
         <div class="pill alt">${sp}</div>
       </div>`;
   }).join("");
 
+  const visHtml = visionDemos.map((d) => {
+    const sp = (d.fast / d.base).toFixed(2) + "×";
+    return `
+      <div class="drow">
+        <div class="blab">${d.name}<small>${d.sub}</small></div>
+        <div class="pair">
+          <div class="barline">
+            <div class="track"><div class="fill atlas" style="width:${(d.base / d.max * 100).toFixed(1)}%"></div></div>
+            <span class="num" style="color:var(--dim)">${d.base.toFixed(1)} ${d.unit}</span>
+          </div>
+          <div class="barline">
+            <div class="track"><div class="fill glitter" style="width:${(d.fast / d.max * 100).toFixed(1)}%"></div></div>
+            <span class="num" style="color:var(--green)">${d.fast.toFixed(1)} ${d.unit}</span>
+          </div>
+        </div>
+        <div class="pill">${sp}</div>
+      </div>`;
+  }).join("");
+
   document.body.innerHTML = `
     <div class="hdr">
       <div class="hdr-l">
-        <div class="kicker">SparkScore Live Demos · Atlas vs Glitter on One NVIDIA DGX Spark</div>
-        <h1>Every realtime text, knowledge-pack, photo, and video demo runs faster on Glitter</h1>
-        <p>Measured end-to-end on spark03 with d3-ultra NVFP4 W4A4 · zero accuracy loss · bit-exact batching</p>
+        <div class="kicker">SparkScore Live Demos · CUDA 13.5 RC on One NVIDIA DGX Spark</div>
+        <h1>Paired text demos (8B vs 27B) and 27B Vision speedups</h1>
+        <p>3-rep paired server medians on one idle DGX Spark · 15/15 guard, 36/36 handbook rules, 0.000000 batching diff</p>
       </div>
       <div class="legend">
-        <span class="leg"><i style="background:#6f7db3"></i>Atlas (previous)</span>
-        <span class="leg"><i style="background:linear-gradient(90deg,#27c8ff,#3dffa8)"></i>Glitter (current)</span>
+        <span class="leg"><i style="background:#6f7db3"></i>D3 27B / 13.0 Base</span>
+        <span class="leg"><i style="background:linear-gradient(90deg,#8b68ff,#d46bff)"></i>Nemotron 8B (throughput)</span>
+        <span class="leg"><i style="background:linear-gradient(90deg,#27c8ff,#3dffa8)"></i>D3 27B ViT (13.5 RC)</span>
       </div>
     </div>
 
@@ -348,34 +343,34 @@ function renderDemos() {
       <div class="card">
         <div class="card-head">
           <h2>Text &amp; Knowledge-Pack Demos (Latency)</h2>
-          <span>lower is faster · server p50</span>
+          <span>lower is faster · D3 27B RC vs Nemotron 8B RC</span>
         </div>
         <div class="bars" style="gap:15px">${latHtml}</div>
       </div>
 
       <div class="card">
         <div class="card-head">
-          <h2>Camera, Photos &amp; Video Demos (Rate)</h2>
-          <span>higher is faster · COCO &amp; Tears of Steel</span>
+          <h2>D3-Ultra 27B Vision &amp; Video</h2>
+          <span>CUDA 13.0 → 13.5 RC · FP8 TC ViT</span>
         </div>
         <div class="bars" style="gap:20px">${visHtml}</div>
         <div style="border-top:1px solid var(--line);padding-top:14px;display:grid;grid-template-columns:1fr 1fr;gap:12px">
           <div style="background:rgba(62,232,255,0.07);border:1px solid rgba(62,232,255,0.25);border-radius:12px;padding:12px 14px">
             <div style="font:600 11.5px var(--mono);color:var(--cyan);text-transform:uppercase;letter-spacing:.08em">Photo Firehose Re-sort</div>
-            <div style="font:700 22px var(--head);margin-top:3px">125 photos in 2.1 s</div>
-            <div style="font:500 12.5px var(--mono);color:var(--dim);margin-top:2px">250 photos in 4.3 s · 52.4/s cold NVMe</div>
+            <div style="font:700 22px var(--head);margin-top:3px">125 photos in 1.88 s</div>
+            <div style="font:500 12.5px var(--mono);color:var(--dim);margin-top:2px">66.6/s (125) · 70.7/s live on 250 photos</div>
           </div>
           <div style="background:rgba(167,123,255,0.08);border:1px solid rgba(167,123,255,0.28);border-radius:12px;padding:12px 14px">
             <div style="font:600 11.5px var(--mono);color:var(--violet);text-transform:uppercase;letter-spacing:.08em">Tears of Steel Live Film</div>
-            <div style="font:700 22px var(--head);margin-top:3px">46 decisions / sec</div>
-            <div style="font:500 12.5px var(--mono);color:var(--dim);margin-top:2px">10q/frame @ 4.6 fps · 218 ms answer lag</div>
+            <div style="font:700 22px var(--head);margin-top:3px">56.3 decisions / sec</div>
+            <div style="font:500 12.5px var(--mono);color:var(--dim);margin-top:2px">10q/frame @ 5.63 fps · 178 ms answer lag</div>
           </div>
         </div>
       </div>
     </div>
 
     <div class="foot">
-      <span>Atlas baselines: demo/out/*.calls.json &amp; demo/IMAGES.md (2026-11-07..18) · Glitter: 2026-12-01 (bac9fd0)</span>
+      <span>Source: results/2026-12-25-cuda135-fast/RESULT.md &amp; results/2026-12-01-glitter-engine/RESULT.md</span>
       <span>github.com/Enntity/sparkscore</span>
     </div>
   `;

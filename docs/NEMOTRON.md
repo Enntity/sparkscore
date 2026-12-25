@@ -1,11 +1,21 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Nemotron 3.5 Decision 8B
 
-Text support for the [NVIDIA mixed NVFP4/FP8 checkpoint](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4/tree/ef1a265d1bb1cf78685ef48cf249a9e3e0b28535).
-The CUDA plugin was tested on an RTX Spark N1X with 48 SMs. See the
-[paired N1X measurements](../results/2026-12-15-nemotron-n1x/RESULT.md)
-for quality, latency, power, and limits. D3-Ultra remains the default model.
-These numbers apply to the native plugin on N1X. We have yet to measure this checkpoint on DGX Spark or run a full GPU test inside the release container.
+Text support for the [NVIDIA mixed NVFP4/FP8 checkpoint](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4/tree/ef1a265d1bb1cf78685ef48cf249a9e3e0b28535),
+served directly by the native C++20/CUDA server (`glitter serve-sparkscore`,
+`1.04 s` median cold start, CUDA graphs, and bit-exact request coalescing up
+to `105.1 req/s` at `K=16`). D3-Ultra remains the default model and handles
+images.
+
+On one idle NVIDIA DGX Spark (GB10, CUDA 13.5, 3 consecutive reps), `nem-w4a4`
+in accuracy mode scores **212/231 (91.77%)** on public JevBench v1.6.1 at
+**27.47 ms p50** (`205.1 ms` p95, Brier `0.126`, ECE `0.040`). In throughput
+mode it scores 12-question insurance claims in **85.1 ms** (`7.1 ms/decision`)
+and 12.8K-token cached handbooks in **48.1 ms** (`36/36` override rules). See
+[results/2026-12-25-cuda135-fast/RESULT.md](../results/2026-12-25-cuda135-fast/RESULT.md)
+for the DGX Spark measurements and
+[results/2026-12-15-nemotron-n1x/RESULT.md](../results/2026-12-15-nemotron-n1x/RESULT.md)
+for the earlier N1X laptop comparison.
 
 ```bash
 # Accuracy with W4A4 projections
@@ -85,21 +95,17 @@ The server uses unit temperature in both layouts.
 
 ## Implementation
 
-`tools/sparkscore/nemotron.py` uses the existing HTTP harness and the pinned
-tokenizer and decision template. One in-process call per read enters the
-SparkScore CUDA plugin. No Torch or Transformers model runs in the server.
-The scheduler batches waiting requests with compatible prefixes. The packer
-checks that fused projection scales agree. Mixed packs retain the original
-formats. W4A4 packs keep the existing FP4 projections and convert the FP8 ones
-to block-scaled E2M1 with E4M3 scales. This is a SparkScore conversion. The
-checkpoint files stay unchanged.
-The execution path uses cuBLASLt, fused residual normalization and quantization,
-128-dimensional grouped-query attention, YaRN rotary embeddings, and a
-candidate-only readout. Five row ranges have separately timed cuBLASLt
-algorithms with split K disabled. In the last block only attention tiles
-containing decision masks run. Only mask rows enter the final output
-projection and MLP, with padding for the tensor cores. `SPARKSCORE_NEMOTRON_PROFILE=1` inside the container
-adds per-stage CUDA event measurements to stderr. Leave it unset for timing.
+`glitter serve-sparkscore` detects `nemotron.glit` automatically and serves
+`/v1/systemone`, `/v1/models`, and `/v1/knowledge` directly in C++20/CUDA with
+zero Python runtime overhead (`1.04 s` median cold start on DGX Spark). The
+scheduler coalesces concurrent requests (`K=1..16`, `max |Δp| = 0.000000`) and
+replays bucketed CUDA graphs for short passes. Dense MLP layers fuse
+Gate+Up+SiLU into a single 17-warp TMA SM121 NVFP4 kernel with on-the-fly
+FP4 requantization; prefill attention uses block-scaled FP8 Tensor Core tiles
+with YaRN rotary embeddings and candidate-only readout. `tools/sparkscore/nemotron.py`
+remains available for offline harness checks. `SPARKSCORE_NEMOTRON_PROFILE=1`
+inside the container adds per-stage CUDA event measurements to stderr. Leave it
+unset for timing.
 
 ## Paired demo replay
 

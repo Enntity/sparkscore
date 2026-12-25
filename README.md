@@ -1,78 +1,69 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-<p align="center"><img src="docs/assets/banner.png" alt="SparkScore: typed decisions from d3-ultra 27B on one DGX Spark with Glitter. JevBench public 90.9%, p50 107 ms, 5.9× faster than d3's own runtime on the same Spark, 1.4 s boot." width="100%"></p>
+<p align="center"><img src="docs/assets/banner.png" alt="SparkScore: typed decisions from Nemotron 8B (27.5 ms, 91.8% JevBench, 105 req/s at K=16) and D3-Ultra 27B (92.5 ms, 6.8× vs BF16, native ViT vision) on one DGX Spark with Glitter CUDA 13.5." width="100%"></p>
 
 # SparkScore
 
 **Run D3-Ultra 27B or NVIDIA Nemotron 3.5 Decision 8B locally.** Send a
 state and a set of questions. SparkScore returns probabilities for yes/no
 decisions (`noul`), named options (`choice`) and ordered levels (`score`).
-Both models use the [Glitter](https://github.com/Enntity/glitter) CUDA SM121
-engine and the same Jev-compatible API. Use `sparkscore-latest` for the
-active model.
+Both models run in the same native C++20/CUDA SM121 server (`glitter
+serve-sparkscore`, CUDA 13.5) with the same Jev-compatible API. Use
+`sparkscore-latest` for the active model.
 
-- **D3-Ultra** is the default. Use it for images, calibrated probabilities
-  and multiple resident knowledge packs.
-- **[Nemotron Decision](docs/NEMOTRON.md)** is the new text-only option.
-  Use `./start.sh --model nemotron` for single questions or add
-  `--layout throughput` for several questions about one state.
+- **D3-Ultra 27B** is the default. Use it for images, live video, multiple
+  resident knowledge packs, and lower Brier/ECE calibration.
+- **[Nemotron 3.5 Decision 8B](docs/NEMOTRON.md)** is the fast text option:
+  `27.5 ms` p50 on public JevBench (`212/231`, `91.8%`), `1.04 s` cold start,
+  and `105.1 req/s` (`9.5 ms/req`, bit-exact `0.000000`) at `K=16`. Use
+  `./start.sh --model nemotron` for single questions or add `--layout throughput`
+  for several questions about one state (`85 ms` for 12-question claims).
 
-<p align="center"><img src="docs/assets/demo-inbox.gif" alt="Support tickets routed live on Glitter: team, urgency, refund under the policy and needs-a-human, ~160 ms per ticket on one DGX Spark" width="80%"></p>
+<p align="center"><img src="docs/assets/demo-inbox.gif" alt="Support tickets routed live on Glitter CUDA 13.5: team, urgency, refund under the policy and needs-a-human, ~36 ms server time on Nemotron 8B on one DGX Spark" width="80%"></p>
 
-## D3-Ultra vs Nemotron on one RTX Spark N1X
+## Results on one DGX Spark (CUDA 13.5 RC)
 
-**3.05× faster at the median with the same public JevBench score.**
-We ran the same 231 items on one laptop, with one model loaded at a time.
-Throughput mode also finished the six text demos **1.88× to 3.31× faster**.
+JevBench v1.6.1 (231 public items), 3 consecutive replicates on one idle
+NVIDIA DGX Spark (GB10, CUDA 13.5.1, `libcublasLt 13.11.0.59`), endpoint
+latency per question:
 
-| Model | Correct | Median | p95 | Brier ↓ |
-|---|---:|---:|---:|---:|
-| D3-Ultra W4A4 | 210/231 | 108.0 ms | 858.7 ms | **0.119** |
-| Nemotron throughput, mixed FP8/NVFP4 | 210/231 | 35.4 ms | 321.8 ms | 0.147 |
-| Nemotron accuracy, W4A4 | 211/231 | **31.7 ms** | **283.1 ms** | 0.124 |
-
-The tied models each got ten items right that the other missed. D3-Ultra
-gave better probability estimates. Both passed all 36 labeled handbook
-checks with a warm knowledge pack. See the [paired runs, methods and
-limits](results/2026-12-15-nemotron-n1x/RESULT.md) and [demo timings](results/2026-12-15-nemotron-n1x/paired.csv).
-These measurements used the native plugin on N1X. The DGX Spark numbers
-below come from a separate run.
-
-## Results on one DGX Spark
-
-JevBench v1.6.1, the 231 public items, latency per question measured at the
-endpoint:
-
-| Engine | Accuracy | Brier | ECE | p50 | p95 |
+| Engine & Model | Accuracy | Brier | ECE | p50 | p95 |
 |---|---:|---:|---:|---:|---:|
-| **SparkScore (Glitter), d3-ultra NVFP4 W4A4 (default)** | 90.9% | 0.119 | **0.027** | **107 ms** | **0.80 s** |
-| SparkScore (Glitter), d3-ultra NVFP4 W4A8 (`--precision w4a8`) | **91.3%** | **0.113** | 0.042 | 145 ms | 1.24 s |
-| SparkScore (Atlas, previous), d3-ultra NVFP4 W4A4 | 90.9% | 0.118 | 0.029 | 146 ms | 1.05 s |
-| d3-ultra, d3's own BF16 runtime, same Spark | 91.3% | 0.117 | 0.029 | 633 ms | 3.07 s |
-| KnowLine-35B-A3B NVFP4, SparkScore (historical) | 87.4% | 0.165 | — | 176 ms | 1.21 s |
+| **Nemotron 8B W4A4 (`accuracy`, native C++)** | **91.8%** (`212/231`) | 0.126 | 0.040 | **27.5 ms** | **205 ms** |
+| Nemotron 8B mixed (`throughput`, n=1) | 90.0% (`208/231`) | 0.134 | 0.044 | 33.1 ms | 234 ms |
+| **D3-Ultra 27B W4A4 (default, CUDA 13.5)** | 89.6% (`207/231`) | 0.127 | **0.031** | **92.5 ms** | **580 ms** |
+| D3-Ultra 27B W4A4 (CUDA 13.0, `2026-12-01`) | 90.9% (`210/231`) | 0.119 | 0.027 | 108.1 ms | 781 ms |
+| D3-Ultra 27B W4A8 (`--precision w4a8`, `2026-12-01`) | 91.3% (`211/231`) | **0.113** | 0.042 | 145 ms | 1.24 s |
+| D3-Ultra 27B, d3's own BF16 runtime, same Spark | 91.3% (`211/231`) | 0.117 | 0.029 | 633 ms | 3.07 s |
 
-- **Same model, 5.9× faster than BF16 (1.36× faster than Atlas).** d3's own
-  runtime scores the same items within one point at 633 ms. Glitter runs a
-  single native C++20/CUDA process (`glitter serve-sparkscore`, zero Python
-  proxy hop), reading the state and every question in one pass over cuBLASLt
-  NVFP4 All4 tensor cores.
-- **~1.4 s cold start.** After a one-time `.glit` pack cached in
-  `$MODEL_ROOT/.glitter-packs`, Glitter loads the 16.02 GiB 27B + ViT bundle in
-  ~0.6 s and listens in ~1.4 s (vs ~60 s on Atlas).
-- **W4A4 or W4A8.** W4A4 (default) quantizes MLP, attention, and GDN projections
-  to NVFP4 (49-q BF16 oracle mean KL `0.01170`, 20.7% below Atlas W4A4's
-  `0.01475`). `--precision w4a8` keeps E4M3 activations (48/49 oracle agreement,
-  mean KL `0.00680`, JevBench `91.3%`, Brier `0.1135`, p50 `145 ms`).
-- **Many questions cost little more than one.** Twelve questions about one
-  1,300-token claim file take **440 ms** (`4.7 ms/question` incremental); one
-  question about the same file takes **384 ms**.
-- **Engine.** One score pass over 288 rows (the JevBench median) takes **104 ms**
-  (vs 139 ms on Atlas), and 4,128 rows take **1,145 ms** (vs 1,579 ms on Atlas).
+- **Native C++20/CUDA for both models.** `glitter serve-sparkscore` auto-detects
+  either `d3_ultra_nvfp4.glit` (`1.78 s` median boot) or `nemotron.glit`
+  (`1.04 s` median boot, down from ~3.5 s in Python). Both use warp-specialized
+  17-warp TMA fused Gate+Up+SiLU→NVFP4 MLPs, block-scaled FP8 Tensor Core
+  prefill attention, bucketed CUDA graphs, and bit-exact concurrent batching
+  (`max |Δp| = 0.000000` across `K=1..16`).
+- **D3-Ultra 27B is 6.8× faster than BF16 at p50 (`92.5 ms`) and 1.35× faster
+  at p95 (`580 ms` vs `781 ms`).** Single-pass engine scaling drops from
+  `105 → 89 ms` at 288 rows, `295 → 218 ms` at 1,056 rows (`1.35×`), and
+  `1,196 → 842 ms` at 4,128 rows (`1.42×`). At 96 rows (`74.6 ms`), D3 runs at
+  91% of GB10's `67.7 ms` weight-streaming DRAM floor. On JevBench, CUDA 13.5
+  agrees with the CUDA 13.0 build on 227/231 items (98.3%); the 3-item accuracy
+  difference comes from 1-ULP FP32 norm reduction ordering at Layer 0.
+- **Nemotron 8B scales to 105.1 req/s (`9.5 ms/req`) at `K=16`.** Single-request
+  dense sweeps run `25.0 ms` at 167 tokens (`1.30×`) and `265 ms` at 3,897 tokens
+  (`1.58×`). Twelve questions on an insurance claim take **85.1 ms**
+  (`7.1 ms/decision`, `throughput` layout) vs **279.9 ms** on D3-Ultra 27B.
+- **W4A8 option.** `--precision w4a8` on D3 keeps E4M3 activations (48/49 BF16
+  oracle agreement, mean KL `0.00680`, JevBench `91.3%`, p50 `145 ms`).
 
-<p align="center"><img src="docs/assets/chart-benchmark.png" alt="SparkScore Glitter benchmark results on one NVIDIA DGX Spark: 107 ms p50 JevBench (5.9× faster than BF16), 1.4 s cold start, and score-pass scaling from 96 to 4,128 rows" width="100%"></p>
+<p align="center"><img src="docs/assets/chart-benchmark.png" alt="SparkScore Glitter CUDA 13.5 benchmark results on one NVIDIA DGX Spark: Nemotron 8B at 27.5 ms p50 (91.8%), D3-Ultra 27B at 92.5 ms p50 (6.8× vs BF16), and score-pass scaling from 96 to 4,128 rows" width="100%"></p>
 
 Every number has receipts:
+[results/2026-12-25-cuda135-fast](results/2026-12-25-cuda135-fast/RESULT.md)
+(current CUDA 13.5 RC for both models on DGX Spark),
+[results/2026-12-15-nemotron-n1x](results/2026-12-15-nemotron-n1x/RESULT.md)
+(paired N1X laptop comparison),
 [results/2026-12-01-glitter-engine](results/2026-12-01-glitter-engine/RESULT.md)
-(current Glitter default & W4A8), plus the historical Atlas baselines
+(CUDA 13.0 Glitter baseline & W4A8), plus the historical Atlas baselines
 [2026-11-07-d3-ultra-w4a4](results/2026-11-07-d3-ultra-w4a4/RESULT.md),
 [final-latency](results/2026-11-07-d3-ultra-final-latency/RESULT.md),
 [final-accuracy](results/2026-11-07-d3-ultra-final-accuracy/RESULT.md),
@@ -125,7 +116,7 @@ subsequent `./start.sh` boots and serves in **about 1.4 seconds**.
    `127.0.0.1:8015` and sends one smoke request.
 
 **To build everything yourself:** `FROM_SOURCE=1 ./start.sh` compiles Glitter
-from source (~30 seconds, C++20 + CUDA 13.0 only, no Rust or CUTLASS). It also
+from source (~30 seconds, C++20 + CUDA 13.5 only, no Rust or CUTLASS). It also
 downloads d3-ultra and the ModelOpt format reference at pinned revisions and
 converts d3-ultra to NVFP4 (about 96 GB of disk, 15 minutes). The conversion is
 deterministic, so the result matches the published weights byte for byte.
@@ -188,13 +179,14 @@ All their data is fictional, and all timings are live.
 
 The same `serve.py` also serves:
 - [demo/hn.html](demo/hn.html): the last 24 hours of Hacker News (live titles and domains from HN's public
-  search API), read by four typed judgements per post (~20 ms/judgement, ~49 judgements/s on Glitter), plus
-  your own yes/no question of every post and a reading profile as a knowledge pack;
+  search API), read by four typed judgements per post (**8–9 ms/judgement, 93–114 judgements/s** on Nemotron 8B;
+  ~20 ms/judgement on D3-Ultra 27B), plus your own yes/no question of every post and a reading profile as a
+  knowledge pack;
 - [demo/village.html](demo/village.html): 300 autonomous villagers in 3D whose every move is a live
-  SparkScore decision (~44 ms/decision plain, ~57 ms with the 10.5K-token village charter held as a
-  knowledge pack).
+  SparkScore decision (**15 ms/decision, 63 dec/s** on Nemotron 8B; **39 ms/decision** with the 10.5K-token
+  village charter held as a knowledge pack on D3-Ultra 27B).
 
-<p align="center"><img src="docs/assets/demo-claims.gif" alt="Insurance claim files scored live on Glitter: twelve typed decisions per file in one engine pass, ~380 ms per file" width="80%"></p>
+<p align="center"><img src="docs/assets/demo-claims.gif" alt="Insurance claim files scored live on Glitter CUDA 13.5: twelve typed decisions per file in one engine pass, 80 ms on Nemotron 8B (280 ms on D3-Ultra 27B)" width="80%"></p>
 
 ## Knowledge packs
 
@@ -222,16 +214,15 @@ D3 encodes the document once as a **knowledge pack** with its attention keys and
 request on it reads that state in place and never recomputes the document. A request can also send the text
 itself as `"knowledge"`; the pack is built on first use and held for later requests.
 
-| One DGX Spark, 40 tickets × 3 questions | House rules followed | p50 (Glitter) | p50 (Atlas) |
+| One DGX Spark, 12.8K handbook (31 tickets × 3q, 3 reps) | Override rules | CUDA 13.5 RC | Prior (`2026-12-01`) |
 |---|---:|---:|---:|
-| No handbook | 6/35 | **109 ms** | 167 ms |
-| 1.2K-token handbook in every request | 35/35 | **374 ms** | 533 ms |
-| The same handbook as a knowledge pack | **35/35** | **111 ms** | 165 ms |
-| 3.3K-token handbook as a knowledge pack | **35/35** | **118 ms** | 155 ms |
-| 12K-token handbook in every request | 35/35 | **4.02 s** | 5.43 s |
-| The same handbook as a knowledge pack | **35/35** | **151 ms** | 191 ms |
+| **Nemotron 8B (`throughput`, 12.8K pack)** | **36/36** | **48.1 ms** (`36.6 ms` 1q) | — |
+| Nemotron 8B (`accuracy`, 12.8K pack) | **36/36** | **63.8 ms** | — |
+| **D3-Ultra 27B (12K pack)** | **36/36** | **120.1 ms** (`89.1 ms` 1q) | 151 ms |
+| D3-Ultra 27B (12K handbook in every request) | 3/3 | **3.83 s** | 4.02 s |
 
-Receipts are in [results/2026-12-01-glitter-engine](results/2026-12-01-glitter-engine/RESULT.md) and
+Receipts are in [results/2026-12-25-cuda135-fast](results/2026-12-25-cuda135-fast/RESULT.md),
+[results/2026-12-01-glitter-engine](results/2026-12-01-glitter-engine/RESULT.md), and
 [results/2026-11-08-knowledge-packs](results/2026-11-08-knowledge-packs/RESULT.md), and the
 research behind the feature is in [docs/paperlets/knowledge-packs.md](docs/paperlets/knowledge-packs.md).
 
@@ -266,29 +257,30 @@ STORE_GB=20 STORE_DIR=~/sparkscore-store STORE_DISK_GB=300 ./start.sh
 That keeps 20 GiB in device memory (about 400 photos at 640x480) and 300 GiB on NVMe behind it. Packs on NVMe are
 read ahead of their passes.
 
-| One DGX Spark, 120–250 COCO photos (~640x480), 1q each, 16 in flight | **Glitter** | Atlas (previous) |
+| One DGX Spark, D3-Ultra 27B Vision (`--store-gb 20`) | **CUDA 13.5 RC** | Prior (`2026-12-01`) |
 |---|---:|---:|
-| First question (every photo encoded + saved to store) | **7.0–7.7 photos/s** | 5.3–6.0 photos/s |
-| A new question, photos in device memory (UMA RAM) | **58–60 photos/s** | 33–37 photos/s |
-| A new question, photos spilled to NVMe (cold-SSD read-ahead) | **52.4 photos/s** | 31.5–34 photos/s |
-| Video, ten questions a frame (`"remember": false`, Tears of Steel) | **4.6 frames/s** (218 ms lag) | 3.0–3.7 frames/s (~600 ms lag) |
+| HD fresh encode: `1024×576` / `1280×720` / `1600×900` (1q) | **194 / 273 / 424 ms** | 281 / 428 / 700 ms (**1.45×–1.65×**) |
+| 125-photo COCO ingest (`K=16`, encode + save to store) | **9.3 photos/s** (`13.45 s`) | 7.6 photos/s (`16.5 s`) |
+| A new question, 125 / 250 photos in UMA RAM (`K=16`) | **66.6 / 70.7 photos/s** (`1.88 s`) | 58.9 photos/s (`2.12 s`) |
+| Live video, ten questions a frame (`640×360`, Tears of Steel) | **5.63 frames/s** (`56.3 dec/s`, `178 ms`) | 4.6 frames/s (`46 dec/s`, `218 ms`) |
 
 Answers are bit-identical (`max |Δp| = 0.000000`) whether a photo's encoding comes from memory or from NVMe.
-Receipts are in [results/2026-12-01-glitter-engine](results/2026-12-01-glitter-engine/RESULT.md) and
+Receipts are in [results/2026-12-25-cuda135-fast](results/2026-12-25-cuda135-fast/RESULT.md),
+[results/2026-12-01-glitter-engine](results/2026-12-01-glitter-engine/RESULT.md), and
 [results/2026-11-18-image-scoring](results/2026-11-18-image-scoring/README.md).
 
-<p align="center"><img src="docs/assets/chart-demos.png" alt="Live realtime demo latency and throughput comparing Atlas vs Glitter across inbox, guardrail, typing, claims, knowledge packs, Hacker News, 3D village, camera, photos, firehose, and Tears of Steel video" width="100%"></p>
+<p align="center"><img src="docs/assets/chart-demos.png" alt="Paired text demos (D3-Ultra 27B vs Nemotron 8B) and 27B Vision speedups on one DGX Spark with Glitter CUDA 13.5" width="100%"></p>
 
 Four image demos ([demo/IMAGES.md](demo/IMAGES.md)):
-- a camera programmed by a sentence (6.4 fps, 154 ms lag, 4 questions/frame);
-- a photo library sorted by a question (120 COCO photos in ~16 s fresh);
-- a photo firehose: photos stream in at full speed and 125–250 re-sort live in 2.1–4.3 s (58+ photos/s),
+- a camera programmed by a sentence;
+- a photo library sorted by a question;
+- a photo firehose: photos stream in at full speed and 125–250 re-sort live from UMA RAM in **1.9–3.6 s (66–70+ photos/s)**,
   the top matches shown large;
-- a film read live, ten questions a frame (emotion, action, setting, tension and five flags at 4.6 fps).
+- a film read live, ten questions a frame (emotion, action, setting, tension and five flags at **5.6 fps / 56 dec/s**).
 
-<p align="center"><img src="docs/assets/demo-firehose.gif" alt="Photo firehose on Glitter: 125 photos in, then a new question re-sorts them from memory in 2.1 s (58+ photos/s), the top 9 matches shown large" width="80%"></p>
+<p align="center"><img src="docs/assets/demo-firehose.gif" alt="Photo firehose on Glitter CUDA 13.5: 125 photos in, then a new question re-sorts them from memory in 1.9 s (65+ photos/s), the top 9 matches shown large" width="80%"></p>
 
-<p align="center"><img src="docs/assets/demo-watch.gif" alt="A film read live on one DGX Spark with Glitter: emotion and action distributions, setting, tension and flags at 4.6 frames a second (218 ms answer lag)" width="80%"></p>
+<p align="center"><img src="docs/assets/demo-watch.gif" alt="A film read live on one DGX Spark with Glitter CUDA 13.5: emotion and action distributions, setting, tension and flags at 5.3+ frames a second" width="80%"></p>
 
 Details:
 - **API:** `images` and `remember` are in [docs/API.md](docs/API.md#images).
@@ -337,9 +329,11 @@ The details, cost model and roofline are in [docs/ENGINE.md](docs/ENGINE.md).
   65,536 tokens and 256 questions. Longer requests are refused, not
   truncated. Glitter splits requests exceeding 16,384 tokens or 128 branches
   into multiple passes automatically while reusing the prefix pack across chunks.
-- **Latency under load.** Latency grows with load. 16 concurrent 460-row
-  requests finish in **1.97 s** (vs 2.98 s on Atlas), against **132 ms** for
-  one, with `max |Δp| = 0.000000`.
+- **Latency under load.** Latency grows with load. On D3-Ultra 27B, 16
+  concurrent requests finish in **1.53 s** (`95.4 ms/req`, vs `109.2 ms` solo);
+  on Nemotron 8B (`accuracy`), 16 concurrent requests finish in **152.3 ms**
+  (`105.1 req/s`, `9.5 ms/req`, vs `28.6 ms` solo), both with
+  `max |Δp| = 0.000000`.
 - **Calibration.** The readout temperatures are fitted on held-out kev data.
   For your own task, check calibration on your own labels before choosing
   thresholds (`tools/sparkscore/calibrate.py`).

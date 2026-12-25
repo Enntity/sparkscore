@@ -5,6 +5,6 @@ authors:
   - name: "Enntity Labs"
 repository-code: "https://github.com/Enntity/sparkscore"
 license: Apache-2.0
-version: "2026.12.15"
-date-released: 2026-12-15
+version: "2026.12.25"
+date-released: 2026-12-25
 keywords: [decision model, calibration, NVFP4, DGX Spark, Glitter, Jev]
