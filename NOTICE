@@ -42,10 +42,33 @@ here.
 
 The benchmark runners call Decision Index (MIT), JevBench (MIT) and kev
 (Apache-2.0) from their own checkouts; none of their code is included here.
-tools/sparkscore/bench/data/d3-bf16-reference.jsonl contains the text of
-JevBench public items (MIT, Copyright (c) the JevBench authors,
-github.com/fstandhartinger/jevbench) as rendered by d3-ultra's runtime, with
-d3-ultra's answers to them.
+
+The eight JevBench states in tools/sparkscore/bench/data/d3-bf16-reference.jsonl
+come from the public hard set. The fixture pairs those states with d3-ultra
+answers. The following license covers the JevBench material.
+https://github.com/fstandhartinger/jevbench/blob/609a664e81f46e03731600bd7bd9f1b7a61257c5/datasets/public/hard.jsonl
+
+MIT License
+
+Copyright (c) 2026 Florian Standhartinger and contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 The demo pages (demo/) and the cards (docs/assets/cards.html) load Inter,
 JetBrains Mono, Space Grotesk and Press Start 2P from Google Fonts (SIL Open
